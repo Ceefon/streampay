@@ -95,6 +95,7 @@ pub trait StreamAdminApi {
     fn reclaim_expired(env: Env, intent_id: u64) -> Result<(), StreamError>;
     fn get_intent(env: Env, intent_id: u64) -> Result<ScheduledIntent, StreamError>;
     fn sender_intents(env: Env, sender: Address, offset: u32, limit: u32) -> Vec<u64>;
+    fn import_legacy_intent(env: Env, caller: Address, intent_id: u64) -> Result<(), StreamError>;
 
     // ---------------------------------------------------------------- sponsor
     fn register_sponsor(
@@ -135,7 +136,7 @@ pub trait StreamAdminApi {
     fn beneficiary_spend(env: Env, sponsor: Address, beneficiary: Address) -> PeriodSpend;
 
     // ---------------------------------------------------------------- policy
-    fn policy_init(env: Env, admin: Address);
+    fn policy_init(env: Env, caller: Address, admin: Address) -> Result<(), StreamError>;
     fn policy_propose_asset(env: Env, asset: Address, allowed: bool) -> Result<(), StreamError>;
     fn policy_execute_asset(env: Env, asset: Address) -> Result<(), StreamError>;
     fn policy_propose_handoff(env: Env, new_admin: Address) -> Result<(), StreamError>;

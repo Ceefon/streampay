@@ -5,7 +5,7 @@
 //! Holds the governance timelock and the admin / feature surfaces that live
 //! outside the hot stream lifecycle, so the core contract
 //! (`streaming-payments`) stays under the Soroban wasm size limit. See
-//! `~/workspace/streampay-ci-fix/SPLIT_DESIGN.md` for the split design.
+//! `docs/SPLIT_DESIGN.md` for the split design.
 //!
 //! # What lives here
 //!
@@ -14,10 +14,11 @@
 //!   proposals dispatch to the core contract through a single privileged
 //!   entrypoint, `admin_apply`, which applies the same `apply_*` helpers the
 //!   direct entry points used to call — so the two paths cannot drift.
-//! - (Further families — policy timelock, treasury admin, ownership/sender
-//!   transfer, sponsor, schedule, dispute, oracle-admin — move here in
-//!   follow-up steps of the same split; each is a separate commit on this
-//!   branch.)
+//! - Asset policy (`policy_*`, governor-gated `policy_init`), treasury
+//!   admin, ownership/sender transfer, rate renegotiation, sponsor,
+//!   scheduled intents (`schedule_stream` / `import_legacy_intent`),
+//!   disputes, oracle-admin, lineage, and batch withdrawals
+//!   (`withdraw_many`).
 //!
 //! # Wiring
 //!
@@ -150,6 +151,16 @@ pub trait CoreApi {
     /// Refunds `amount` of `token` from the core contract's escrow to
     /// `recipient` (a scheduled-intent cancellation / expiry refund). Only
     /// the wired admin contract may call it.
+    /// Consumes a pre-split (legacy) scheduled intent record from core
+    /// storage and returns it, so this contract can import it without
+    /// fabricating escrow. Only the wired admin contract may call it;
+    /// the record is removed from core so it cannot be imported twice.
+    fn admin_consume_legacy_intent(
+        env: Env,
+        admin: Address,
+        intent_id: u64,
+    ) -> Result<ScheduledIntent, StreamError>;
+
     fn admin_refund_intent(
         env: Env,
         admin: Address,
@@ -997,6 +1008,43 @@ impl StreamAdmin {
         schedule::sender_intents(&env, &sender, offset, limit)
     }
 
+    /// Imports a pre-split scheduled intent from core storage (issue
+    /// #441 migration). Governor-only. The intent record is consumed
+    /// from the core contract — the escrow itself never moves, it stays
+    /// in core where `execute_scheduled` / `cancel_scheduled` already
+    /// expect it — so an import cannot fabricate escrow or be replayed:
+    /// the core record is deleted as it is handed over, and only
+    /// `Pending` intents are importable. Import every legacy intent
+    /// before scheduling new ones on this contract: ids are preserved,
+    /// and an id already present here is rejected (the core record is
+    /// left untouched in that case, so nothing is stranded by trying).
+    pub fn import_legacy_intent(
+        env: Env,
+        caller: Address,
+        intent_id: u64,
+    ) -> Result<(), StreamError> {
+        Self::require_governor(&env, &caller)?;
+        if schedule::get_intent(&env, intent_id).is_ok() {
+            return Err(surface::reject(Branch::IntentNotPending));
+        }
+        let admin_address = env.current_contract_address();
+        let intent = match Self::core_client(&env)
+            .try_admin_consume_legacy_intent(&admin_address, &intent_id)
+        {
+            Ok(Ok(intent)) => intent,
+            Ok(Err(_)) => panic!("core admin_consume_legacy_intent return conversion failed"),
+            Err(Ok(e)) => return Err(e),
+            Err(Err(_)) => panic!("core admin_consume_legacy_intent invocation failed"),
+        };
+        if schedule::intent_params_hash(&env, &intent) != intent.params_hash {
+            return Err(surface::reject(Branch::IntentParamsMismatch));
+        }
+        schedule::put_intent(&env, &intent);
+        schedule::index_intent(&env, &intent);
+        schedule::bump_next_intent_id(&env, intent_id);
+        Ok(())
+    }
+
     // ---------------------------------------------------------------- sponsor
     //
     // Issue #441: the sponsor budget state and validation live here; the
@@ -1123,8 +1171,15 @@ impl StreamAdmin {
     // `admin_policy_apply_asset`, and a stream-policy change through
     // `admin_apply` (AdminAction::SetStreamPolicy).
 
-    pub fn policy_init(env: Env, admin: Address) {
+    /// Initializes the asset-policy module. Governor-only: the first
+    /// caller must be the governor bound at construction, so a stranger
+    /// cannot front-run deployment and seize the policy admin role
+    /// (issue #441 review). The governor may appoint a distinct policy
+    /// admin here, or hand off later via the two-step handoff.
+    pub fn policy_init(env: Env, caller: Address, admin: Address) -> Result<(), StreamError> {
+        Self::require_governor(&env, &caller)?;
         policy::init(&env, &admin);
+        Ok(())
     }
 
     pub fn policy_propose_asset(

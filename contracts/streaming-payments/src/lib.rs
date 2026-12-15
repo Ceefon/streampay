@@ -9,45 +9,29 @@
 //!
 //! # Entry points
 //!
+//! This is the CORE contract of the split (see `docs/SPLIT_DESIGN.md`):
+//! the hot stream lifecycle and the funds. Governance, policy, sponsor,
+//! scheduling, disputes, ownership/rate renegotiation, lineage, and batch
+//! withdrawals live in the `stream-admin` contract, which dispatches
+//! privileged actions here through `admin_apply` after the one-time
+//! `set_admin_contract` wiring. `withdraw_all` was removed in the split;
+//! claim-all is `recipient_streams` paging plus chunked `withdraw_many`
+//! (admin).
+//!
 //! - [`StreamingPayments::create_stream`] — open a stream and pull the deposit
 //! - [`StreamingPayments::create_streams`] — atomically create a batch of streams
 //! - [`StreamingPayments::withdraw`] — recipient claims accrued funds
 //! - [`StreamingPayments::withdraw_max`] — recipient claims *all* accrued
 //!   funds in one atomic call
-//! - [`StreamingPayments::withdraw_all`] — recipient batch-claims accrued
-//!   funds across all streams with pagination and asset aggregation
 //! - [`StreamingPayments::cancel_stream`] — sender (or recipient, if the
 //!   stream is `cancelable`) closes the stream with a pro-rata split
 //! - [`StreamingPayments::top_up`] — add funds to a running stream
-//! - [`StreamingPayments::raise_dispute`] — recipient flags the stream
-//!   (wrong address, coerced creation) for a bond; cancel/top-up are frozen
-//!   until the sender resolves or the timelock expires
-//! - [`StreamingPayments::resolve_dispute`] — sender accepts (unwind +
-//!   refund bond) or rejects as bad-faith (bond slashed, stream resumes)
-//! - [`StreamingPayments::expire_dispute`] — anyone, after the timelock:
-//!   bond split, stream resumes
-//! - [`StreamingPayments::propose_ownership_transfer`] /
-//!   [`StreamingPayments::accept_ownership_transfer`] /
-//!   [`StreamingPayments::cancel_ownership_transfer`] — two-step handoff of
-//!   the sender (payer) or recipient (claimant) role
-//! - [`StreamingPayments::propose_rate_change`] /
-//!   [`StreamingPayments::accept_rate_change`] /
-//!   [`StreamingPayments::cancel_rate_change`] — two-step renegotiation of the
-//!   streaming rate, rebalancing the deposit at acceptance so neither party can
-//!   change what is owed alone
 //! - [`StreamingPayments::create_stream_with_refund`] /
 //!   [`StreamingPayments::set_refund_target`] — route the refund of the
 //!   unstreamed remainder to an address other than the sender
-//! - [`StreamingPayments::sponsored_withdraw`] — an operator relays a
-//!   recipient’s claim and a sponsor absorbs the gas, guarded by a budget
-//!   ledger and nonce replay protection (see the `sponsor` module docs)
-//! - [`StreamingPayments::register_sponsor`] /
-//!   [`StreamingPayments::enroll_beneficiary`] /
-//!   [`StreamingPayments::rotate_operator_key`] — sponsorship setup
-//! - [`StreamingPayments::get_stream`] / [`StreamingPayments::available`] /
-//!   [`StreamingPayments::pending_ownership_transfer`] — read-only views
-//! - [`StreamingPayments::get_dispute`] /
-//!   [`StreamingPayments::required_dispute_bond`] — dispute read-only views
+//! - [`StreamingPayments::get_stream`] / [`StreamingPayments::available`] —
+//!   read-only views
+//! - [`StreamingPayments::get_dispute`] — dispute read-only view
 //! - [`StreamingPayments::recipient_streams`] /
 //!   [`StreamingPayments::sender_streams`] — paginated on-chain discovery
 //!   indexes per address
@@ -3147,6 +3131,28 @@ impl StreamingPayments {
         if stream::is_admin_set(&env) {
             return Err(surface::reject(Branch::GovernanceAlreadyInitialized));
         }
+        // Pairing check (issue #441 review): the wiring is one-shot and
+        // irreversible, so refuse to wire an admin contract that was
+        // constructed for a different core or a different governor —
+        // a stale cached admin from another deployment must fail here,
+        // loudly, instead of bricking the admin surface. A contract
+        // that does not answer both views is not a stream-admin.
+        let paired_core = env.try_invoke_contract::<Address, InvokeError>(
+            &admin,
+            &Symbol::new(&env, "core_contract"),
+            Vec::new(&env),
+        );
+        let paired_governor = env.try_invoke_contract::<Address, InvokeError>(
+            &admin,
+            &Symbol::new(&env, "governor"),
+            Vec::new(&env),
+        );
+        match (paired_core, paired_governor) {
+            (Ok(Ok(core)), Ok(Ok(governor)))
+                if core == env.current_contract_address()
+                    && governor == treasury::governor(&env) => {}
+            _ => return Err(surface::reject(Branch::AdminApplyNotAdmin)),
+        }
         env.storage()
             .instance()
             .set(&stream::DataKey::AdminContract, &admin);
@@ -3748,6 +3754,54 @@ impl StreamingPayments {
             );
         }
         Ok(())
+    }
+
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " Consumes a pre-split scheduled-intent record from core storage"
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " and returns it to the wired admin contract for import (issue"
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " #441 migration). Only the wired admin contract may call it."
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " The escrow stays in this contract; the record is deleted as it"
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " is handed over, so an intent can be imported at most once and"
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        doc = " only while it is still `Pending`."
+    )]
+    pub fn admin_consume_legacy_intent(
+        env: Env,
+        admin: Address,
+        intent_id: u64,
+    ) -> Result<ScheduledIntent, StreamError> {
+        let wired = stream::admin_contract(&env)
+            .ok_or_else(|| surface::reject(Branch::AdminApplyNotAdmin))?;
+        if admin != wired {
+            return Err(surface::reject(Branch::AdminApplyNotAdmin));
+        }
+        admin.require_auth();
+        let key = stream::DataKey::Intent(intent_id);
+        let intent: ScheduledIntent = env
+            .storage()
+            .persistent()
+            .get(&key)
+            .ok_or_else(|| surface::reject(Branch::IntentNotFound))?;
+        if intent.status != IntentStatus::Pending {
+            return Err(surface::reject(Branch::IntentNotPending));
+        }
+        env.storage().persistent().remove(&key);
+        Ok(intent)
     }
 
     #[cfg_attr(

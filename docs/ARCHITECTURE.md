@@ -1,5 +1,14 @@
 # StreamPay architecture
 
+> **Split contracts (#441).** The system is two deployed contracts — core
+> (`contracts/streaming-payments`: stream lifecycle, funds, treasury
+> ledger) and admin (`contracts/stream-admin`: governance, policy,
+> sponsor, schedule, disputes, ownership/rate, lineage, batch
+> withdrawals) — plus shared `contracts/stream-types`. See
+> `docs/SPLIT_DESIGN.md`. Sections below that describe a single contract
+> predate the split; entrypoint families named there now live on the
+> contract noted in `docs/SPLIT_DESIGN.md` and the SDK spec.
+
 How StreamPay works internally: the storage model, the accrual math, auth and
 reentrancy, TTL strategy, and the design decisions behind the v1 API. Read the
 [README](../README.md) first for the overview.
@@ -496,9 +505,10 @@ instrumentation (`src/surface.rs`) by `cargo run -p streampay-contract --example
 error_surface_doc`, with a CI step that regenerates it and fails on drift. Each
 rejection site calls `surface::reject(Branch::…)` instead of returning a raw
 code, so the mapping is generated rather than hand-maintained; the
-`error_surface_test.rs` matrix proves every reachable branch fires its declared
-code, and the coverage test fails CI on any error code with zero reachable
-branches (unless explicitly retired) or any branch that lacks a code.
+error-surface generator fails CI on any error code with zero branches in
+either the core or admin registry (unless explicitly retired). The former
+`error_surface_test.rs` per-branch firing matrix was deleted in the split
+and is a tracked follow-up (see `docs/SPLIT_DESIGN.md`).
 
 ## 8. Design decisions (and rejected alternatives)
 
@@ -648,11 +658,10 @@ griefing) is in [`SCHEDULED_INTENTS.md`](./SCHEDULED_INTENTS.md).
 
   CI runs a scheduled session (`fuzz.yml`, non-blocking); any crash becomes a
   regression unit test.
-- **Error surface** (`error_surface_test.rs`): the branch registry in
-  `surface.rs` is walked by generated tests — one probe per branch asserts the
-  exact branch fires its declared code — plus coverage tests proving no code is
-  dead and no branch uncoded. `docs/ERROR_SURFACE.md` is generated from the same table
-  and diffed in CI.
+- **Error surface**: the core and admin branch registries (`surface.rs` in
+  each crate) feed `docs/ERROR_SURFACE.md`, generated and diffed in CI; the
+  generator fails on any code with zero branches. The former per-branch
+  firing-probe suite is a tracked follow-up (see `docs/SPLIT_DESIGN.md`).
 - **`withdraw_max`** shares the `withdraw` payout tail (`pay_out`) so both
   paths inherit the same CEI ordering and reentrancy proof; `withdraw_many`
   (#205) runs that same tail once per requested id, so a batch claim differs
@@ -1484,7 +1493,7 @@ set_refund_target(caller, id, refund_to)
       overwrites RefundTarget(id); emits StreamRefundTargetChanged
 ```
 
-The rejection order is deliberate and is what `error_surface_test.rs` probes:
+The rejection order is deliberate:
 authorization before existence-checking would leak which ids exist to a caller
 the contract is about to refuse anyway, while `StreamNotActive` before
 `RefundTargetNotSender` keeps a stranger from learning a finished stream's

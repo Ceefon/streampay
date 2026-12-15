@@ -4,7 +4,7 @@
 use soroban_sdk::{
     testutils::{Address as _, Events as _, Ledger as _},
     token::{Client as TokenClient, StellarAssetClient},
-    Address, Env, Event as _, Vec,
+    Address, BytesN, Env, Event as _, Symbol, Vec,
 };
 use streampay_contract::{test_client::StreamingPaymentsClient as CoreClient, StreamingPayments};
 use streampay_types::{IntentStatus, ScheduledIntent, StreamError, StreamStatus};
@@ -28,6 +28,7 @@ struct Fixture {
     sender: Address,
     recipient: Address,
     keeper: Address,
+    governor: Address,
 }
 
 impl Fixture {
@@ -76,6 +77,7 @@ impl Fixture {
             sender,
             recipient,
             keeper,
+            governor,
         }
     }
 
@@ -1133,4 +1135,148 @@ fn schedule_emits_expected_event() {
         f.env.events().all().filter_by_contract(&f.admin_id),
         [scheduled.to_xdr(&f.env, &f.admin_id)],
     );
+}
+
+// ------------------------------------------------------- legacy import ----
+
+/// Seeds a pre-split scheduled intent directly into CORE storage (the
+/// pre-split `DataKey::Intent(id)` layout) with its escrow already held
+/// by the core, exactly as an upgraded existing instance would present.
+fn seed_legacy_intent(f: &Fixture, id: u64, status: IntentStatus) {
+    let now = f.now();
+    let mut intent = ScheduledIntent {
+        id,
+        sender: f.sender.clone(),
+        recipient: f.recipient.clone(),
+        token: f.token.clone(),
+        deposit: DEPOSIT,
+        start_time: now + DAY,
+        end_time: now + 11 * DAY,
+        cancelable: true,
+        interval: 0,
+        occurrences_total: 1,
+        occurrences_remaining: 1,
+        fee_budget: FEE,
+        execute_after: now,
+        expires_at: now + 30 * DAY,
+        params_hash: BytesN::from_array(&f.env, &[0u8; 32]),
+        status,
+    };
+    intent.params_hash = crate::schedule::intent_params_hash(&f.env, &intent);
+    f.env.as_contract(&f.core_id, || {
+        let key = (Symbol::new(&f.env, "Intent"), id);
+        f.env.storage().persistent().set(&key, &intent);
+    });
+    StellarAssetClient::new(&f.env, &f.token).mint(&f.core_id, &(DEPOSIT + FEE));
+}
+
+#[test]
+fn import_legacy_intent_recovers_escrow_and_executes() {
+    let f = Fixture::setup();
+    seed_legacy_intent(&f, 7, IntentStatus::Pending);
+    assert_eq!(f.contract_balance(), DEPOSIT + FEE);
+
+    // Only the governor may import.
+    let stranger = Address::generate(&f.env);
+    assert_eq!(
+        f.admin
+            .mock_all_auths()
+            .try_import_legacy_intent(&stranger, &7),
+        Err(Ok(StreamError::NotGovernor))
+    );
+
+    f.admin
+        .mock_all_auths()
+        .import_legacy_intent(&f.governor, &7);
+    let intent = f.admin.get_intent(&7);
+    assert_eq!(intent.status, IntentStatus::Pending);
+    assert_eq!(intent.deposit, DEPOSIT);
+    assert_eq!(
+        f.admin.sender_intents(&f.sender, &0, &10),
+        Vec::from_slice(&f.env, &[7]),
+    );
+
+    // Re-import is refused and the admin record is untouched.
+    assert_eq!(
+        f.admin
+            .mock_all_auths()
+            .try_import_legacy_intent(&f.governor, &7),
+        Err(Ok(StreamError::IntentNotPending))
+    );
+
+    // The recovered intent executes against the escrow already in core.
+    let keeper_before = f.balance(&f.keeper);
+    f.admin.mock_all_auths().execute_scheduled(&7, &f.keeper);
+    assert_eq!(f.admin.get_intent(&7).status, IntentStatus::Executed);
+    assert_eq!(f.balance(&f.keeper), keeper_before + FEE);
+    assert_eq!(f.contract_balance(), DEPOSIT);
+
+    // New schedules never collide with the imported id.
+    let next = f.schedule_one_shot(DEPOSIT, DAY, 10 * DAY, FEE);
+    assert!(next > 7);
+}
+
+#[test]
+fn import_legacy_intent_rejects_terminal_and_missing() {
+    let f = Fixture::setup();
+    seed_legacy_intent(&f, 8, IntentStatus::Cancelled);
+    // Terminal legacy records are not importable; the core record is
+    // left in place (a retry fails the same way, not "not found").
+    for _ in 0..2 {
+        assert_eq!(
+            f.admin
+                .mock_all_auths()
+                .try_import_legacy_intent(&f.governor, &8),
+            Err(Ok(StreamError::IntentNotPending))
+        );
+    }
+    assert_eq!(
+        f.admin
+            .mock_all_auths()
+            .try_import_legacy_intent(&f.governor, &99),
+        Err(Ok(StreamError::IntentNotFound))
+    );
+}
+
+#[test]
+fn set_admin_contract_rejects_mispaired_admin() {
+    let f = Fixture::setup();
+    let governor = Address::generate(&f.env);
+    let core_id = f.env.register(StreamingPayments, (governor.clone(),));
+    let core = CoreClient::new(&f.env, &core_id);
+
+    // Admin constructed for a DIFFERENT core (stale cached deployment).
+    let wrong_core_admin = f
+        .env
+        .register(StreamAdmin, (f.core_id.clone(), governor.clone()));
+    assert_eq!(
+        core.mock_all_auths()
+            .try_set_admin_contract(&governor, &wrong_core_admin),
+        Err(Ok(StreamError::NotAuthorized))
+    );
+
+    // Admin constructed for this core but a different governor.
+    let other_governor = Address::generate(&f.env);
+    let wrong_governor_admin = f
+        .env
+        .register(StreamAdmin, (core_id.clone(), other_governor));
+    assert_eq!(
+        core.mock_all_auths()
+            .try_set_admin_contract(&governor, &wrong_governor_admin),
+        Err(Ok(StreamError::NotAuthorized))
+    );
+
+    // A non-admin contract (no core_contract()/governor() views).
+    assert_eq!(
+        core.mock_all_auths()
+            .try_set_admin_contract(&governor, &f.token),
+        Err(Ok(StreamError::NotAuthorized))
+    );
+
+    // The correctly paired admin wires successfully after the refusals.
+    let admin_id = f
+        .env
+        .register(StreamAdmin, (core_id.clone(), governor.clone()));
+    core.mock_all_auths()
+        .set_admin_contract(&governor, &admin_id);
 }

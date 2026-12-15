@@ -7,7 +7,7 @@
 //! arguments, and view returns — so they live in one crate both contracts
 //! depend on. Their XDR shape is part of the public interface: do not
 //! reorder fields, rename variants, or change types. See
-//! `~/workspace/streampay-ci-fix/SPLIT_DESIGN.md` for the split design.
+//! `docs/SPLIT_DESIGN.md` for the split design.
 
 pub mod admin;
 pub mod errors;

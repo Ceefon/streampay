@@ -30,7 +30,7 @@ fn policy_uninitialized_allows_any_asset_without_regression() {
 fn policy_init_sets_admin_and_timelock_delay() {
     let f = Fixture::setup();
     let admin = Address::generate(&f.env);
-    f.admin.mock_all_auths().policy_init(&admin);
+    f.admin.mock_all_auths().policy_init(&f.governor, &admin);
 
     assert_eq!(f.admin.policy_admin(), Some(admin));
     assert_eq!(f.admin.policy_pending_admin(), None);
@@ -45,16 +45,16 @@ fn policy_init_sets_admin_and_timelock_delay() {
 fn policy_double_init_panics() {
     let f = Fixture::setup();
     let admin = Address::generate(&f.env);
-    f.admin.mock_all_auths().policy_init(&admin);
+    f.admin.mock_all_auths().policy_init(&f.governor, &admin);
     let other = Address::generate(&f.env);
-    f.admin.mock_all_auths().policy_init(&other);
+    f.admin.mock_all_auths().policy_init(&f.governor, &other);
 }
 
 #[test]
 fn policy_anti_brick_invariant_allows_withdraw_and_refund_after_asset_removed() {
     let f = Fixture::setup();
     let admin = Address::generate(&f.env);
-    f.admin.mock_all_auths().policy_init(&admin);
+    f.admin.mock_all_auths().policy_init(&f.governor, &admin);
 
     // 1. Create a stream with asset f.token while it is allowed.
     let now = f.env.ledger().timestamp();
@@ -129,7 +129,7 @@ fn policy_anti_brick_invariant_allows_withdraw_and_refund_after_asset_removed() 
 fn policy_timelock_enforcement_and_bypass_attempt() {
     let f = Fixture::setup();
     let admin = Address::generate(&f.env);
-    f.admin.mock_all_auths().policy_init(&admin);
+    f.admin.mock_all_auths().policy_init(&f.governor, &admin);
 
     // Queue change: remove f.token.
     f.admin
@@ -169,7 +169,7 @@ fn policy_two_step_handoff_and_cancel() {
     let f = Fixture::setup();
     let admin1 = Address::generate(&f.env);
     let admin2 = Address::generate(&f.env);
-    f.admin.mock_all_auths().policy_init(&admin1);
+    f.admin.mock_all_auths().policy_init(&f.governor, &admin1);
 
     // Step 1: Admin1 proposes Admin2.
     f.admin.mock_all_auths().policy_propose_handoff(&admin2);
@@ -198,7 +198,7 @@ fn policy_two_step_handoff_and_cancel() {
 fn policy_handoff_rejection_when_no_handoff_pending() {
     let f = Fixture::setup();
     let admin = Address::generate(&f.env);
-    f.admin.mock_all_auths().policy_init(&admin);
+    f.admin.mock_all_auths().policy_init(&f.governor, &admin);
 
     // No handoff pending: accept and cancel revert with PolicyNoPendingHandoff.
     let err_accept = f
@@ -223,7 +223,7 @@ fn policy_handoff_mid_timelock_execution() {
     let f = Fixture::setup();
     let admin1 = Address::generate(&f.env);
     let admin2 = Address::generate(&f.env);
-    f.admin.mock_all_auths().policy_init(&admin1);
+    f.admin.mock_all_auths().policy_init(&f.governor, &admin1);
 
     // Propose handoff and queue asset change in parallel.
     f.admin.mock_all_auths().policy_propose_handoff(&admin2);
@@ -248,7 +248,7 @@ fn policy_handoff_mid_timelock_execution() {
 fn policy_configurable_timelock_delay() {
     let f = Fixture::setup();
     let admin = Address::generate(&f.env);
-    f.admin.mock_all_auths().policy_init(&admin);
+    f.admin.mock_all_auths().policy_init(&f.governor, &admin);
 
     // Admin updates delay to 86_400 (1 day).
     f.admin.mock_all_auths().policy_set_timelock_delay(&86_400);
@@ -269,29 +269,50 @@ fn policy_auth_enforcement_panics_without_correct_auth() {
     let admin = Address::generate(&f.env);
     let stranger = Address::generate(&f.env);
 
-    // 1. policy_init requires admin's authorization.
+    // 1. policy_init is governor-gated: a stranger cannot front-run
+    // deployment and seize the policy admin role, even appointing
+    // themselves, and the governor's own authorization is required.
+    assert_eq!(
+        f.admin
+            .mock_all_auths()
+            .try_policy_init(&stranger, &stranger),
+        Err(Ok(StreamError::NotGovernor))
+    );
     f.env.mock_auths(&[MockAuth {
         address: &stranger,
         invoke: &MockAuthInvoke {
             contract: &f.admin_id,
             fn_name: "policy_init",
-            args: (admin.clone(),).into_val(&f.env),
+            args: (f.governor.clone(), admin.clone()).into_val(&f.env),
             sub_invokes: &[],
         },
     }]);
-    assert!(f.admin.try_policy_init(&admin).is_err());
+    assert!(f.admin.try_policy_init(&f.governor, &admin).is_err());
+    assert_eq!(f.admin.policy_admin(), None);
 
-    // Initialize with actual admin auth.
-    f.env.mock_auths(&[MockAuth {
-        address: &admin,
-        invoke: &MockAuthInvoke {
-            contract: &f.admin_id,
-            fn_name: "policy_init",
-            args: (admin.clone(),).into_val(&f.env),
-            sub_invokes: &[],
+    // Initialize with the governor's authorization (the appointed
+    // admin must also authorize, consenting to the role).
+    f.env.mock_auths(&[
+        MockAuth {
+            address: &f.governor,
+            invoke: &MockAuthInvoke {
+                contract: &f.admin_id,
+                fn_name: "policy_init",
+                args: (f.governor.clone(), admin.clone()).into_val(&f.env),
+                sub_invokes: &[],
+            },
         },
-    }]);
-    f.admin.policy_init(&admin);
+        MockAuth {
+            address: &admin,
+            invoke: &MockAuthInvoke {
+                contract: &f.admin_id,
+                fn_name: "policy_init",
+                args: (f.governor.clone(), admin.clone()).into_val(&f.env),
+                sub_invokes: &[],
+            },
+        },
+    ]);
+    f.admin.policy_init(&f.governor, &admin);
 
     // 2. policy_propose_asset requires admin auth.
     f.env.mock_auths(&[MockAuth {
@@ -426,7 +447,7 @@ fn policy_entrypoints_reject_when_uninitialized() {
 fn policy_re_allow_previously_removed_asset() {
     let f = Fixture::setup();
     let admin = Address::generate(&f.env);
-    f.admin.mock_all_auths().policy_init(&admin);
+    f.admin.mock_all_auths().policy_init(&f.governor, &admin);
     f.admin.mock_all_auths().policy_set_timelock_delay(&0);
 
     // 1. Remove asset

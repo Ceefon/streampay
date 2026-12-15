@@ -241,3 +241,17 @@ pub fn sender_intents(env: &Env, sender: &Address, offset: u32, limit: u32) -> V
     }
     out
 }
+
+/// Ensures the next handed-out intent id is greater than `id`, so an
+/// imported legacy intent can never collide with a newly scheduled one.
+pub fn bump_next_intent_id(env: &Env, id: u64) {
+    let key = ScheduleDataKey::NextIntentId;
+    let current: u64 = env.storage().persistent().get(&key).unwrap_or(1);
+    let floor = id.saturating_add(1);
+    if floor > current {
+        env.storage().persistent().set(&key, &floor);
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, TTL_THRESHOLD_LEDGERS, TTL_EXTEND_LEDGERS);
+    }
+}

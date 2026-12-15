@@ -748,10 +748,14 @@ impl Branch {
                 "execute_scheduled",
                 "cancel_scheduled",
                 "reclaim_expired",
+                "admin_consume_legacy_intent",
             ],
-            Branch::IntentNotPending => {
-                &["execute_scheduled", "cancel_scheduled", "reclaim_expired"]
-            }
+            Branch::IntentNotPending => &[
+                "execute_scheduled",
+                "cancel_scheduled",
+                "reclaim_expired",
+                "admin_consume_legacy_intent",
+            ],
             Branch::IntentNotYetExecutable
             | Branch::IntentExpired
             | Branch::IntentParamsMismatch => &["execute_scheduled"],
@@ -837,7 +841,7 @@ impl Branch {
             Branch::CancelProposalNotProposer => &["cancel_ownership_transfer"],
             // ------------------------------------------------------------ governance
             Branch::GovernanceAlreadyInitialized => &["set_admin_contract"],
-            Branch::AdminApplyNotAdmin => &["admin_apply"],
+            Branch::AdminApplyNotAdmin => &["admin_apply", "admin_consume_legacy_intent"],
             Branch::GovernanceTimelockRequired => &[
                 "set_stream_policy",
                 "migrate_storage",

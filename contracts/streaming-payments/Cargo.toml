@@ -18,7 +18,7 @@ testutils = ["soroban-sdk/testutils"]
 [dependencies]
 soroban-sdk.workspace = true
 # Shared contract types (error codes, stream records, admin actions) — see
-# SPLIT_DESIGN.md. Both the core and admin contracts depend on this crate.
+# docs/SPLIT_DESIGN.md. Both the core and admin contracts depend on this crate.
 streampay-types = { version = "0.1.0", path = "../stream-types" }
 
 [dev-dependencies]

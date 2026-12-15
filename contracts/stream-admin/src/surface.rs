@@ -567,11 +567,15 @@ impl Branch {
                 "execute_scheduled",
                 "cancel_scheduled",
                 "reclaim_expired",
+                "import_legacy_intent",
             ],
             Branch::CapacityOverflow => &["accept_rate_change", "split_stream", "merge_streams"],
-            Branch::IntentNotPending => {
-                &["execute_scheduled", "cancel_scheduled", "reclaim_expired"]
-            }
+            Branch::IntentNotPending => &[
+                "execute_scheduled",
+                "cancel_scheduled",
+                "reclaim_expired",
+                "import_legacy_intent",
+            ],
             Branch::IntentNotExpired => &["reclaim_expired"],
             Branch::SponsorNotFound => &["sponsored_withdraw"],
             Branch::RegisterLimitNonPositive => &["register_sponsor"],
@@ -695,6 +699,8 @@ impl Branch {
                 "execute_upgrade",
                 "set_stream_policy",
                 "governance_bootstrap",
+                "policy_init",
+                "import_legacy_intent",
             ],
             Branch::PayoutOverflow => &["withdraw_many", "sponsored_withdraw"],
             Branch::RecipientPayoutFailed => &["withdraw_many"],

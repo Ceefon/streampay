@@ -293,6 +293,11 @@ pub trait StreamingPaymentsApi {
         action: AdminAction,
     ) -> Result<(), StreamError>;
     fn set_admin_contract(env: Env, caller: Address, admin: Address) -> Result<(), StreamError>;
+    fn admin_consume_legacy_intent(
+        env: Env,
+        admin: Address,
+        intent_id: u64,
+    ) -> Result<ScheduledIntent, StreamError>;
     // ---- Baseline-only entrypoints (issue #441 split) ----
     // These entrypoints were moved to the stream-admin contract and no longer
     // exist on the split core. They are kept in this test client ONLY so the

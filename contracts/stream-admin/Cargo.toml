@@ -2,7 +2,7 @@
 name = "stream-admin"
 version = "0.1.0"
 edition = "2021"
-description = "StreamPay admin contract: governance timelock, policy timelock, treasury admin, and the movable feature surfaces (sponsor, schedule, dispute, oracle-admin) that live outside the hot stream lifecycle. See SPLIT_DESIGN.md."
+description = "StreamPay admin contract: governance timelock, policy timelock, treasury admin, and the movable feature surfaces (sponsor, schedule, dispute, oracle-admin) that live outside the hot stream lifecycle. See docs/SPLIT_DESIGN.md."
 license = "Apache-2.0"
 
 [lib]

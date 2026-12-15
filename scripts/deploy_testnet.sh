@@ -282,9 +282,35 @@ is_admin_active() {
   return 1
 }
 
+# Read a pure Address view from the admin contract; prints the bare
+# address (CLI prints JSON, so strip quotes/whitespace) or nothing.
+admin_view() {
+  stellar contract invoke \
+    --id "$ADMIN_CONTRACT_ID" --source "$DEPLOYER_KEY" --network "$NETWORK" \
+    -- "$1" 2>/dev/null | clean_str | tr -d '"[:space:]'
+}
+
+# The core<->admin wiring is one-shot and irreversible, so NEVER wire (or
+# reuse) an admin whose constructor pairing does not match this core and
+# governor — a stale cached admin from another deployment would brick the
+# core's admin path. The contract enforces this in set_admin_contract too;
+# checking here fails before any transaction is sent, with a remedy.
+verify_admin_pairing() {
+  local paired_core paired_governor
+  paired_core="$(admin_view core_contract)"
+  paired_governor="$(admin_view governor)"
+  if [ "$paired_core" != "$CONTRACT_ID" ] || [ "$paired_governor" != "$DEPLOYER_ADDR" ]; then
+    die "admin contract $ADMIN_CONTRACT_ID is paired with core '$paired_core' / governor '$paired_governor', not core '$CONTRACT_ID' / governor '$DEPLOYER_ADDR'.
+  Refusing to reuse or wire a mispaired admin (wiring is one-shot).
+  If the cached admin is stale, remove $ADMIN_CACHE_FILE and $WIRED_MARKER and re-run to deploy a fresh admin."
+  fi
+  info "Admin pairing verified: core=$paired_core governor=$paired_governor"
+}
+
 ADMIN_FRESH=0
 say "Deploying or verifying stream-admin on $NETWORK"
 if [ -n "$ADMIN_CONTRACT_ID" ] && is_admin_active "$ADMIN_CONTRACT_ID"; then
+  verify_admin_pairing
   info "Admin contract already deployed and active at: $ADMIN_CONTRACT_ID (reusing)"
 else
   info "Deploying new admin contract to $NETWORK (core: $CONTRACT_ID, governor: $DEPLOYER_ADDR)"
@@ -296,6 +322,7 @@ else
   echo "$ADMIN_CONTRACT_ID" > "$ADMIN_CACHE_FILE"
   ADMIN_FRESH=1
   info "Admin contract deployed successfully: $ADMIN_CONTRACT_ID"
+  verify_admin_pairing
 fi
 
 WIRED_PAIR="${CONTRACT_ID}:${ADMIN_CONTRACT_ID}"
@@ -309,6 +336,24 @@ if [ "$ADMIN_FRESH" = "1" ] || [ ! -f "$WIRED_MARKER" ] || [ "$(cat "$WIRED_MARK
   info "Core wired to admin: $ADMIN_CONTRACT_ID"
 else
   info "Core already wired to admin $ADMIN_CONTRACT_ID (marker present, skipping)"
+fi
+
+# ------------------------------------------------- 3c. initialise policy
+# policy_init is governor-gated on-chain, and the deployer is the governor,
+# so initialise the asset policy here as part of deployment rather than
+# leaving an uninitialised window. The governor appoints itself policy
+# admin (both required authorizations are the deployer); hand off later
+# with policy_propose_handoff if a distinct policy admin is wanted.
+POLICY_ADMIN="$(admin_view policy_admin)"
+if [ -z "$POLICY_ADMIN" ] || [ "$POLICY_ADMIN" = "null" ]; then
+  say "Initialising asset policy (policy_init, governor as policy admin)"
+  stellar contract invoke \
+    --id "$ADMIN_CONTRACT_ID" --source "$DEPLOYER_KEY" --network "$NETWORK" \
+    -- policy_init --caller "$DEPLOYER_ADDR" --admin "$DEPLOYER_ADDR" >/dev/null 2>&1 \
+    || die "policy_init failed — check that the deployer is the admin contract's governor"
+  info "Policy initialised with admin: $DEPLOYER_ADDR"
+else
+  info "Policy already initialised with admin: $POLICY_ADMIN (skipping)"
 fi
 
 # ------------------------------------------------------------ 4. demo actors

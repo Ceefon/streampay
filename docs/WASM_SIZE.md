@@ -1,9 +1,10 @@
 # Contract Wasm size (issue #58)
 
-**Current state: core `streampay_contract.wasm` 126,022 bytes against the
-130,048-byte budget (`WASM_SIZE_BUDGET_KB` = 127), 4,026 B of headroom; new
-`stream_admin.wasm` 96,408 bytes** — see
-[The split](#the-split-441-core--stream-admin-171161-b--129734-b).
+**Current state: core `streampay_contract.wasm` 126,843 bytes against the
+130,048-byte budget (`WASM_SIZE_BUDGET_KB` = 127), 3,205 B of headroom; new
+`stream_admin.wasm` 98,564 bytes** — see
+[The split](#the-split-441-core--stream-admin-171161-b--126843-b) and
+`docs/SPLIT_DESIGN.md`.
 Everything above that section is the history of how the gate got here, kept
 because each re-baseline records *why* the number moved, not just where it is.
 
@@ -624,7 +625,7 @@ helper (which accounts for most of the remaining −50 B of spread). Full
 before/after tables are regenerable with `scripts/wasm-report.mjs` against any
 build artifact.
 
-## The split (#441): core + stream-admin (171,161 B → 129,734 B)
+## The split (#441): core + stream-admin (171,161 B → 126,843 B)
 
 The pre-declared lever from the #620 gate decision and "The wall" section,
 taken when `main` reached **171,161 B** — 41,113 B over the 130,048 B budget
@@ -655,10 +656,10 @@ admin; see `docs/DEPLOYMENT.md`.
 | 2 | Lineage (split/merge) + release conditions to `stream-admin` | **133,549** | −4,611 |
 | 3 | `withdraw_many` to `stream-admin` + `withdraw_all` **cut** | **129,734** | −3,815 |
 | 4 | Interface doc strings gated out of the wasm spec (CI gate, issue #58 Technique 1: `///` → `#[cfg_attr(not(target_family = "wasm"), doc = ...)]` on the thin setters) | **126,022** | −3,712 |
+| 5 | PR #767 review fixes: governor-gated `policy_init`, on-chain admin pairing verification in `set_admin_contract`, legacy scheduled-intent import (`import_legacy_intent` / `admin_consume_legacy_intent`) | **126,843** | +821 |
 
-Admin wasm at stage 4: **96,408 B** (unchanged — the doc gate is scoped to
-the core contract). Combined two-contract deployment: 222,430 B across two
-deployable artifacts (each under the 131,072 B wall).
+Admin wasm at stage 5: **98,564 B**. Combined two-contract deployment:
+225,407 B across two deployable artifacts (each under the 131,072 B wall).
 
 ### Why moves net less than deletions
 
@@ -726,7 +727,7 @@ node scripts/wasm-report.mjs ../../target/wasm32v1-none/release/<name>.wasm
 
 `WASM_SIZE_BUDGET_KB` stays at **127** (130,048 B). The budget was never
 raised: 128 KB is the wall itself, and the split is what closed the gap. The
-314 B of headroom is thin by design — the next interface addition to core
+3,205 B of headroom is thin by design — the next interface addition to core
 must go to the admin contract or be a cut, and the gate failure is the
 intended signal. Two digests now ship per release (core + admin); operators
 must repin both — see the digest-change notes in `docs/DEPLOYMENT.md`.

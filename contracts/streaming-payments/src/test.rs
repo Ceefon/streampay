@@ -126,6 +126,40 @@ pub(crate) const UPGRADE_WASM: &[u8] = &[
     0x64, 0x69, 0x72, 0x74, 0x79, 0x00, 0x00, 0x00,
 ];
 
+/// Minimal stand-in for the stream-admin contract: `set_admin_contract`
+/// verifies the admin's `core_contract()` / `governor()` pairing views
+/// before the one-shot wiring, so the fixture admin must be a real
+/// contract answering those views (the fixture still plays the admin
+/// role for `admin_apply` calls via mocked auth).
+#[contract]
+pub(crate) struct StubAdmin;
+
+#[contractimpl]
+impl StubAdmin {
+    pub fn __constructor(env: Env, core: Address, governor: Address) {
+        env.storage()
+            .instance()
+            .set(&soroban_sdk::Symbol::new(&env, "core"), &core);
+        env.storage()
+            .instance()
+            .set(&soroban_sdk::Symbol::new(&env, "governor"), &governor);
+    }
+
+    pub fn core_contract(env: Env) -> Address {
+        env.storage()
+            .instance()
+            .get(&soroban_sdk::Symbol::new(&env, "core"))
+            .unwrap()
+    }
+
+    pub fn governor(env: Env) -> Address {
+        env.storage()
+            .instance()
+            .get(&soroban_sdk::Symbol::new(&env, "governor"))
+            .unwrap()
+    }
+}
+
 pub(crate) struct Fixture {
     pub(crate) env: Env,
     pub(crate) token: Address,
@@ -160,12 +194,12 @@ impl Fixture {
         let sender = Address::generate(&env);
         let recipient = Address::generate(&env);
         let governor = Address::generate(&env);
-        let admin = Address::generate(&env);
         StellarAssetClient::new(&env, &token).mint(&sender, &(2 * DEPOSIT));
 
         // The constructor binds the treasury governor at "deploy" time.
         let contract_id = env.register(StreamingPayments, (governor.clone(),));
         let client = Client::new(&env, &contract_id);
+        let admin = env.register(StubAdmin, (contract_id.clone(), governor.clone()));
 
         // Wire the admin contract address (issue #441 split) so admin_apply
         // paths can be exercised: the test fixture plays the admin role.

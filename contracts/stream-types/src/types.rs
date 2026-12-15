@@ -6,7 +6,7 @@
 //! on. Their XDR shape is part of the public interface: do not
 //! reorder fields, rename variants, or change types. The
 //! definitions here are copied verbatim from
-//! `contracts/streaming-payments/src/` (see SPLIT_DESIGN.md).
+//! `contracts/streaming-payments/src/` (see docs/SPLIT_DESIGN.md).
 
 use crate::errors::StreamError;
 use soroban_sdk::{contracttype, Address, BytesN, Vec};

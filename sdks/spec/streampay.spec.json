@@ -1300,6 +1300,24 @@
       "contract": "core"
     },
     {
+      "name": "admin_consume_legacy_intent",
+      "doc": "Consumes a pre-split scheduled-intent record from core storage\nand returns it to the wired admin contract for import (issue\n#441 migration). Only the wired admin contract may call it.\nThe escrow stays in this contract; the record is deleted as it\nis handed over, so an intent can be imported at most once and\nonly while it is still `Pending`.",
+      "args": [
+        {
+          "name": "admin",
+          "type": "address"
+        },
+        {
+          "name": "intent_id",
+          "type": "u64"
+        }
+      ],
+      "returns": "ScheduledIntent",
+      "error": "StreamError",
+      "mutating": true,
+      "contract": "core"
+    },
+    {
       "name": "admin_sponsored_withdraw",
       "doc": "Pays `amount` of a stream's accrued balance to its recipient, on\nbehalf of a sponsor. Only the wired admin contract may call it (the\nsponsor-side validation — config, keys, nonce, budget, signatures —\nalready happened in the admin contract). Mirrors the stream half of\nthe old `sponsored_withdraw`: the stream must be active, use the\nexpected token, and pay the expected recipient, and the amount must\nnot exceed the oracle-resolved available balance.",
       "args": [
@@ -2446,6 +2464,24 @@
       "contract": "admin"
     },
     {
+      "name": "import_legacy_intent",
+      "doc": "Imports a pre-split scheduled intent from core storage (issue\n#441 migration). Governor-only. The intent record is consumed\nfrom the core contract — the escrow itself never moves, it stays\nin core where `execute_scheduled` / `cancel_scheduled` already\nexpect it — so an import cannot fabricate escrow or be replayed:\nthe core record is deleted as it is handed over, and only\n`Pending` intents are importable. Import every legacy intent\nbefore scheduling new ones on this contract: ids are preserved,\nand an id already present here is rejected (the core record is\nleft untouched in that case, so nothing is stranded by trying).",
+      "args": [
+        {
+          "name": "caller",
+          "type": "address"
+        },
+        {
+          "name": "intent_id",
+          "type": "u64"
+        }
+      ],
+      "returns": "void",
+      "error": "StreamError",
+      "mutating": true,
+      "contract": "admin"
+    },
+    {
       "name": "register_sponsor",
       "doc": "",
       "args": [
@@ -2641,15 +2677,19 @@
     },
     {
       "name": "policy_init",
-      "doc": "",
+      "doc": "Initializes the asset-policy module. Governor-only: the first\ncaller must be the governor bound at construction, so a stranger\ncannot front-run deployment and seize the policy admin role\n(issue #441 review). The governor may appoint a distinct policy\nadmin here, or hand off later via the two-step handoff.",
       "args": [
+        {
+          "name": "caller",
+          "type": "address"
+        },
         {
           "name": "admin",
           "type": "address"
         }
       ],
       "returns": "void",
-      "error": null,
+      "error": "StreamError",
       "mutating": true,
       "contract": "admin"
     },
