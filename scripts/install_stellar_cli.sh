@@ -23,7 +23,7 @@ info() { printf '    %s\n' "$*"; }
 warn() { printf '\033[1;33mWARN: %s\033[0m\n' "$*" >&2; }
 die() { printf '\033[1;31mERROR: %s\033[0m\n' "$*" >&2; exit 1; }
 
-VERSION="${1:-${STELLAR_CLI_VERSION:-28.1.0}}"
+VERSION="${1:-${STELLAR_CLI_VERSION:-30.0.1}}"
 VERSION="${VERSION#v}"
 
 ARCH="$(uname -m)"
