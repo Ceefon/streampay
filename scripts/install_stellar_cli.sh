@@ -12,6 +12,7 @@
 #
 # Usage:
 #   bash scripts/install_stellar_cli.sh [VERSION]
+# Default version is pinned below and must match digests/stellar-cli-<version>.sha256.
 # ==============================================================================
 
 set -euo pipefail
