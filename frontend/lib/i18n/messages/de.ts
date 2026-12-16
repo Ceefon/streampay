@@ -348,6 +348,9 @@ export const de: Record<MessageKey, string> = {
 
   "timeline.title": "Stream-Verlauf",
   "timeline.ledgerTime": "Ledger-Zeit {time}",
+  "timeline.snapshotTime": "Momentaufnahme gelesen um {time} (Ortszeit, keine Ledger-Zeit)",
+  "timeline.freshnessUnknown": "Aktualität des Indexers unbekannt: Es konnte nicht geprüft werden, wie weit dieser Verlauf hinter der Chain-Spitze liegt.",
+  "timeline.truncated": "Der Verlauf konnte nicht vollständig geladen werden; gezeigt werden die bisher geladenen Ereignisse. Neuere Ereignisse können fehlen.",
   "timeline.stale": "Der Indexer ist im Rückstand: Verlauf bis Ledger {ledger}. Neuere Ereignisse können fehlen.",
   "timeline.unavailable": "Der Indexer-Verlauf ist nicht verfügbar. Stattdessen wird eine direkte Contract-Momentaufnahme gezeigt — kein Verlauf.",
   "timeline.fallbackSnapshot": "Contract-Momentaufnahme (Indexer nicht verfügbar)",

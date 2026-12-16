@@ -15,9 +15,13 @@
  *
  * Accrual between events uses `streamedAt` (lib/oracle.ts), the
  * vector-tested mirror of the contract formula (floor division, clamp),
- * over *active* seconds (paused intervals excluded; resume extends the
- * end time onchain). Authoritative event fields (`withdrawn_total`,
- * `new_deposit`, cancel amounts) win over derived values where present.
+ * mirroring the contract exactly: pause freezes accrual at `paused_at`,
+ * resume shifts *both* window ends (and every rate segment) by the paused
+ * length, and an accepted rate change installs the contract's piecewise
+ * segments (head clipped untouched, tail reserved at the new rate) so
+ * `owed_at_change` is never re-priced. Authoritative event fields
+ * (`withdrawn_total`, `new_deposit`, cancel amounts) win over derived
+ * values where present.
  */
 
 import { streamedAt } from "./oracle.ts";
@@ -79,8 +83,10 @@ export interface TimelineEntry {
   kind: TimelineKind;
   rawType: string;
   ledger: number;
-  /** Ledger close time (ISO), labelled as ledger time in the UI. */
+  /** Event time (ISO). `timeKind` says whether it is ledger time or the
+   * local time a contract snapshot was read — never conflate the two. */
   ledgerClosedAt: string;
+  timeKind: "ledger" | "snapshot";
   timestampSeconds: bigint;
   actor: string | null;
   amount: bigint | null;
@@ -132,6 +138,13 @@ function stringField(data: Record<string, unknown>, ...names: string[]): string 
   return null;
 }
 
+interface RateSegment {
+  startTime: bigint;
+  endTime: bigint;
+  allocation: bigint;
+  basisSeconds: bigint;
+}
+
 interface State {
   deposit: bigint;
   withdrawn: bigint;
@@ -139,26 +152,60 @@ interface State {
   endTime: bigint;
   paused: boolean;
   pauseStartedAt: bigint | null;
-  /** Active (non-paused) seconds accumulated up to `lastEventAt`. */
-  activeSeconds: bigint;
+  /** Piecewise schedule after a rate change; empty = single window. */
+  segments: RateSegment[];
   lastEventAt: bigint | null;
   terminal: boolean;
 }
 
+function elapsedIn(now: bigint, start: bigint, end: bigint): bigint {
+  if (now <= start) return 0n;
+  if (now >= end) return end - start;
+  return now - start;
+}
+
 function accruedAt(state: State, at: bigint): bigint {
-  const duration = state.endTime - state.startTime;
-  if (duration <= 0n || state.deposit <= 0n) return 0n;
-  let active = state.activeSeconds;
-  if (!state.paused && state.lastEventAt !== null && at > state.lastEventAt) {
-    active += at - state.lastEventAt;
-  }
-  if (active > duration) active = duration;
-  if (active < 0n) active = 0n;
+  // Contract `accrual_now`: while paused, accrual is frozen at paused_at.
+  const now =
+    state.paused && state.pauseStartedAt !== null && at > state.pauseStartedAt
+      ? state.pauseStartedAt
+      : at;
   try {
-    return streamedAt(state.deposit, duration, active);
+    if (state.segments.length === 0) {
+      const duration = state.endTime - state.startTime;
+      if (duration <= 0n || state.deposit <= 0n) return 0n;
+      return streamedAt(
+        state.deposit,
+        duration,
+        elapsedIn(now, state.startTime, state.endTime)
+      );
+    }
+    let total = 0n;
+    for (const segment of state.segments) {
+      total += streamedAt(
+        segment.allocation,
+        segment.basisSeconds > 1n ? segment.basisSeconds : 1n,
+        elapsedIn(now, segment.startTime, segment.endTime)
+      );
+    }
+    return total;
   } catch {
     return state.deposit;
   }
+}
+
+/** Current marginal rate for the segment label (allocation / basis). */
+function currentRate(state: State, at: bigint): bigint {
+  const segment = state.segments.find(
+    (seg) => at >= seg.startTime && at < seg.endTime
+  ) ?? state.segments[state.segments.length - 1];
+  if (segment) {
+    return segment.basisSeconds > 0n
+      ? segment.allocation / segment.basisSeconds
+      : 0n;
+  }
+  const duration = state.endTime - state.startTime;
+  return duration > 0n ? state.deposit / duration : 0n;
 }
 
 function totals(state: State, at: bigint): TimelineTotals {
@@ -219,7 +266,7 @@ export function buildTimeline(
     endTime: 0n,
     paused: false,
     pauseStartedAt: null,
-    activeSeconds: 0n,
+    segments: [],
     lastEventAt: null,
     terminal: false,
   };
@@ -237,7 +284,6 @@ export function buildTimeline(
     if (state.lastEventAt !== null && state.deposit > 0n) {
       const before = accruedAt(state, state.lastEventAt);
       const after = accruedAt(state, at);
-      const duration = state.endTime - state.startTime;
       segmentBefore = {
         fromSeconds: state.lastEventAt,
         toSeconds: at,
@@ -247,11 +293,8 @@ export function buildTimeline(
             ? at - state.lastEventAt
             : 0n,
         accruedDelta: after > before ? after - before : 0n,
-        ratePerSecond: duration > 0n ? state.deposit / duration : 0n,
+        ratePerSecond: currentRate(state, state.lastEventAt),
       };
-      if (!state.paused && at > state.lastEventAt) {
-        state.activeSeconds += at - state.lastEventAt;
-      }
     }
 
     let actor: string | null = null;
@@ -266,7 +309,7 @@ export function buildTimeline(
         state.endTime =
           bigintField(data, "end_time", "endTime") ??
           state.startTime + (bigintField(data, "duration") ?? 0n);
-        state.activeSeconds = 0n;
+        state.segments = [];
         actor = stringField(data, "sender");
         amount = state.deposit;
         break;
@@ -274,8 +317,12 @@ export function buildTimeline(
       case "stream_topped_up": {
         amount = bigintField(data, "amount");
         const newDeposit = bigintField(data, "new_deposit", "newDeposit");
-        state.deposit =
-          newDeposit ?? state.deposit + (amount ?? 0n);
+        const added =
+          amount ?? (newDeposit !== null ? newDeposit - state.deposit : 0n);
+        state.deposit = newDeposit ?? state.deposit + added;
+        // Contract `segments_after_topup`: added funds grow the tail segment.
+        const tail = state.segments[state.segments.length - 1];
+        if (tail && added !== 0n) tail.allocation += added;
         actor = stringField(data, "sender");
         break;
       }
@@ -308,10 +355,29 @@ export function buildTimeline(
         break;
       }
       case "stream_resumed": {
+        // Contract shifts BOTH window ends (and every rate segment) by the
+        // paused length inside the window; shifting only the end would
+        // dilute the rate and make accrued drop at resume.
+        const pausedAt = state.pauseStartedAt;
+        const newEnd = bigintField(data, "new_end_time", "newEndTime");
+        let shift = 0n;
+        if (newEnd !== null && newEnd > state.endTime) {
+          shift = newEnd - state.endTime;
+        } else if (pausedAt !== null && pausedAt < state.endTime) {
+          const from = pausedAt > state.startTime ? pausedAt : state.startTime;
+          if (at > from) shift = at - from;
+        }
+        if (shift > 0n) {
+          state.startTime += shift;
+          state.endTime += shift;
+          for (const segment of state.segments) {
+            segment.startTime += shift;
+            segment.endTime += shift;
+          }
+        }
+        if (newEnd !== null) state.endTime = newEnd;
         state.paused = false;
         state.pauseStartedAt = null;
-        const newEnd = bigintField(data, "new_end_time", "newEndTime");
-        if (newEnd !== null) state.endTime = newEnd;
         break;
       }
       case "rate_change_proposed": {
@@ -323,7 +389,61 @@ export function buildTimeline(
         actor = stringField(data, "accepted_by", "acceptedBy");
         amount = bigintField(data, "new_amount_per_second", "newAmountPerSecond");
         const deposit = bigintField(data, "deposit");
+        const owed = bigintField(data, "owed_at_change", "owedAtChange");
+        const reserved = bigintField(
+          data,
+          "reserved_at_new_rate",
+          "reservedAtNewRate"
+        );
+        const effectiveFrom =
+          bigintField(data, "effective_from", "effectiveFrom") ?? at;
+        // Install the contract schedule (`segments_after_change`): prior
+        // windows clipped at the boundary with allocation/basis untouched
+        // (so owed_at_change is preserved exactly), tail reserved at the
+        // new rate. Never re-price the past as newDeposit over full window.
+        const boundary =
+          effectiveFrom < state.startTime
+            ? state.startTime
+            : effectiveFrom > state.endTime
+              ? state.endTime
+              : effectiveFrom;
+        const tailAllocation =
+          reserved ??
+          (amount !== null && state.endTime > boundary
+            ? amount * (state.endTime - boundary)
+            : deposit !== null && owed !== null
+              ? deposit - owed
+              : null);
+        if (tailAllocation !== null && state.endTime > boundary) {
+          const prior: RateSegment[] =
+            state.segments.length > 0
+              ? state.segments
+              : [
+                  {
+                    startTime: state.startTime,
+                    endTime: state.endTime,
+                    allocation: state.deposit,
+                    basisSeconds: state.endTime - state.startTime,
+                  },
+                ];
+          const kept = prior
+            .filter((seg) => seg.startTime < boundary)
+            .map((seg) => ({
+              ...seg,
+              endTime: seg.endTime < boundary ? seg.endTime : boundary,
+            }))
+            .filter((seg) => seg.endTime > seg.startTime);
+          kept.push({
+            startTime: boundary,
+            endTime: state.endTime,
+            allocation: tailAllocation,
+            basisSeconds: state.endTime - boundary,
+          });
+          state.segments = kept;
+        }
         if (deposit !== null) state.deposit = deposit;
+        else if (owed !== null && reserved !== null)
+          state.deposit = owed + reserved;
         break;
       }
       case "dispute_raised":
@@ -370,6 +490,7 @@ export function buildTimeline(
       rawType: event.rawType,
       ledger: event.ledger,
       ledgerClosedAt: event.ledgerClosedAt,
+      timeKind: "ledger",
       timestampSeconds: at,
       actor,
       amount,
@@ -412,6 +533,7 @@ export function buildFallbackTimeline(
       rawType: "contract_snapshot",
       ledger: 0,
       ledgerClosedAt: new Date(Number(nowSeconds) * 1000).toISOString(),
+      timeKind: "snapshot",
       timestampSeconds: nowSeconds,
       actor: null,
       amount: null,
@@ -429,8 +551,9 @@ export function buildFallbackTimeline(
 }
 
 export type TimelineFreshness =
-  | { state: "live"; lastSyncedLedger: number }
+  | { state: "live"; lastSyncedLedger: number; tipLedger: number }
   | { state: "lagging"; lastSyncedLedger: number; tipLedger: number; lagLedgers: number }
+  | { state: "unknown"; lastSyncedLedger: number | null; tipLedger: number | null }
   | { state: "unavailable"; reason: string };
 
 /** Data-honesty assessment: lagging/unavailable is surfaced, never hidden. */
@@ -440,17 +563,19 @@ export function assessTimelineFreshness(input: {
   lagThresholdLedgers?: number;
   error?: string;
 }): TimelineFreshness {
-  if (input.error || input.lastSyncedLedger === null) {
+  if (input.error) {
+    return { state: "unavailable", reason: input.error };
+  }
+  // No real synced-vs-tip pair: say freshness is unknown, never "live".
+  if (input.lastSyncedLedger === null || input.tipLedger === null) {
     return {
-      state: "unavailable",
-      reason: input.error ?? "indexer history unavailable",
+      state: "unknown",
+      lastSyncedLedger: input.lastSyncedLedger,
+      tipLedger: input.tipLedger,
     };
   }
   const threshold = input.lagThresholdLedgers ?? 12;
-  if (
-    input.tipLedger !== null &&
-    input.tipLedger - input.lastSyncedLedger > threshold
-  ) {
+  if (input.tipLedger - input.lastSyncedLedger > threshold) {
     return {
       state: "lagging",
       lastSyncedLedger: input.lastSyncedLedger,
@@ -458,7 +583,11 @@ export function assessTimelineFreshness(input: {
       lagLedgers: input.tipLedger - input.lastSyncedLedger,
     };
   }
-  return { state: "live", lastSyncedLedger: input.lastSyncedLedger };
+  return {
+    state: "live",
+    lastSyncedLedger: input.lastSyncedLedger,
+    tipLedger: input.tipLedger,
+  };
 }
 
 /** Page slice for long histories (100+ events stay responsive). */

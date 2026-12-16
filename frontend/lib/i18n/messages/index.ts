@@ -91,6 +91,7 @@ export interface MessageParams {
   "notFound.address.malformedBody": { address: string };
   "settings.theme.current": { theme: string };
   "timeline.ledgerTime": { time: string };
+  "timeline.snapshotTime": { time: string };
   "timeline.stale": { ledger: number };
   "timeline.totals": { withdrawn: string; claimable: string; refundable: string };
   "timeline.segment": { amount: string; seconds: number };
@@ -174,6 +175,7 @@ export const MESSAGE_SAMPLES: { [K in keyof MessageParams]: MessageParams[K] } =
   "notFound.address.malformedBody": { address: "GABC" },
   "settings.theme.current": { theme: "Dark" },
   "timeline.ledgerTime": { time: "2026-01-01T00:00:00Z" },
+  "timeline.snapshotTime": { time: "2026-01-01T00:00:00Z" },
   "timeline.stale": { ledger: 123456 },
   "timeline.totals": { withdrawn: "1,5", claimable: "0,5", refundable: "2,0" },
   "timeline.segment": { amount: "0,5", seconds: 3600 },

@@ -5,9 +5,13 @@
  * settlement history from the indexer replay surface
  * (`/api/stream-history`), with running totals and tx links.
  *
- * Data honesty: indexer lag shows a stale badge with the last-synced
- * ledger; indexer-down renders a labelled contract-read snapshot instead
- * of fabricated history. Long histories paginate (50/page).
+ * Data honesty: freshness is a real synced-vs-tip check (indexer health
+ * `lastLedger` vs chain tip, via the history route); when either side is
+ * unknown the badge says so instead of claiming live. Indexer-down or
+ * zero events renders a labelled contract-read snapshot instead of
+ * fabricated/empty history, and a history that cannot be paged to the end
+ * is flagged truncated, never silently capped. Long histories paginate
+ * (50/page).
  */
 
 import { useEffect, useMemo, useState } from "react";
@@ -32,19 +36,32 @@ export interface StreamTimelineProps {
   /** Asset decimals for amount formatting. */
   decimals?: number;
   /** Injectable fetcher for tests; defaults to the history proxy route. */
-  fetchHistory?: (streamId: string) => Promise<{
-    events: TimelineSourceEvent[];
-    next_cursor: number | null;
-  }>;
-  /** Current tip ledger, when known, for the lagging badge. */
+  fetchHistory?: (streamId: string) => Promise<HistoryPage>;
+  /** Current tip ledger override (tests); normally from the history route. */
   tipLedger?: number | null;
 }
 
-async function defaultFetchHistory(streamId: string) {
+export interface HistoryPage {
+  events: TimelineSourceEvent[];
+  next_cursor: number | null;
+  /** Indexer synced-through ledger (health), null when unknown. */
+  syncedLedger?: number | null;
+  /** Chain tip ledger, null when unknown. */
+  tipLedger?: number | null;
+  /** True when paging stopped before the end (non-advancing cursor). */
+  truncated?: boolean;
+}
+
+async function defaultFetchHistory(streamId: string): Promise<HistoryPage> {
   const events: TimelineSourceEvent[] = [];
   let after = 0;
-  // Page through the replay cursor; bounded to keep the page responsive.
-  for (let page = 0; page < 20; page += 1) {
+  let syncedLedger: number | null = null;
+  let tipLedger: number | null = null;
+  let truncated = false;
+  // Page through the replay cursor to the end — no silent event cap. The
+  // only stop besides the end is a non-advancing cursor, which is surfaced
+  // as truncated instead of looping or pretending completeness.
+  for (;;) {
     const response = await fetch(
       `/api/stream-history?stream_id=${streamId}&after=${after}&limit=250`
     );
@@ -54,12 +71,20 @@ async function defaultFetchHistory(streamId: string) {
     const body = (await response.json()) as {
       events: TimelineSourceEvent[];
       next_cursor: number | null;
+      synced_ledger?: number | null;
+      tip_ledger?: number | null;
     };
     events.push(...body.events);
+    if (typeof body.synced_ledger === "number") syncedLedger = body.synced_ledger;
+    if (typeof body.tip_ledger === "number") tipLedger = body.tip_ledger;
     if (body.next_cursor === null || body.events.length === 0) break;
+    if (body.next_cursor <= after) {
+      truncated = true;
+      break;
+    }
     after = body.next_cursor;
   }
-  return { events, next_cursor: after };
+  return { events, next_cursor: null, syncedLedger, tipLedger, truncated };
 }
 
 export default function StreamTimeline({
@@ -71,19 +96,34 @@ export default function StreamTimeline({
   const { t, formatToken } = useLocale();
   const [entries, setEntries] = useState<TimelineEntry[] | null>(null);
   const [freshness, setFreshness] = useState<TimelineFreshness | null>(null);
+  const [truncated, setTruncated] = useState(false);
   const [page, setPage] = useState(0);
 
   useEffect(() => {
     let active = true;
     fetchHistory(stream.id)
-      .then(({ events }) => {
+      .then((page) => {
         if (!active) return;
-        const built = buildTimeline(events, stream.id);
-        setEntries(built);
-        const lastSynced =
-          built.length > 0 ? built[built.length - 1]!.ledger : null;
+        setTruncated(page.truncated === true);
+        if (page.events.length === 0) {
+          // An existing stream with zero indexed events: the indexer has
+          // not caught up to its creation. Show the labelled snapshot,
+          // not an empty list implying nothing happened.
+          setEntries(
+            buildFallbackTimeline(stream, BigInt(Math.floor(Date.now() / 1000)))
+          );
+          setFreshness({
+            state: "unavailable",
+            reason: "indexer returned no events for this stream",
+          });
+          return;
+        }
+        setEntries(buildTimeline(page.events, stream.id));
         setFreshness(
-          assessTimelineFreshness({ lastSyncedLedger: lastSynced, tipLedger })
+          assessTimelineFreshness({
+            lastSyncedLedger: page.syncedLedger ?? null,
+            tipLedger: tipLedger ?? page.tipLedger ?? null,
+          })
         );
       })
       .catch((error: unknown) => {
@@ -117,6 +157,16 @@ export default function StreamTimeline({
           {t("timeline.stale", { ledger: freshness.lastSyncedLedger })}
         </p>
       )}
+      {freshness?.state === "unknown" && (
+        <p className="warn" role="status" data-testid="timeline-freshness-unknown">
+          {t("timeline.freshnessUnknown")}
+        </p>
+      )}
+      {truncated && (
+        <p className="warn" role="status" data-testid="timeline-truncated">
+          {t("timeline.truncated")}
+        </p>
+      )}
       {freshness?.state === "unavailable" && (
         <p className="warn" role="status" data-testid="timeline-unavailable">
           {t("timeline.unavailable")}
@@ -147,7 +197,9 @@ export default function StreamTimeline({
               {entry.actor && <span className="mono"> {entry.actor}</span>}
             </p>
             <p className="muted">
-              {t("timeline.ledgerTime", { time: entry.ledgerClosedAt })}
+              {entry.timeKind === "snapshot"
+                ? t("timeline.snapshotTime", { time: entry.ledgerClosedAt })
+                : t("timeline.ledgerTime", { time: entry.ledgerClosedAt })}
               {entry.ledger > 0 && ` · #${entry.ledger}`}
               {entry.txHash && (
                 <>

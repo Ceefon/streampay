@@ -103,6 +103,7 @@ describe("StreamTimeline", () => {
           },
         ] as never[],
         next_cursor: null,
+        syncedLedger: 100,
       }),
       500
     );
@@ -110,5 +111,47 @@ describe("StreamTimeline", () => {
     expect(stale?.textContent).toContain("100");
     expect(container.textContent).toContain("Stream created");
     expect(container.querySelector("a")?.getAttribute("href")).toContain("/tx/abc");
+  });
+
+  it("zero indexed events shows labelled snapshot, not an empty list", async () => {
+    await render(async () => ({ events: [], next_cursor: null }));
+    expect(container.textContent).toContain("Contract snapshot");
+    expect(container.querySelectorAll("li")).toHaveLength(1);
+    expect(container.textContent).not.toContain("No events yet");
+    // Snapshot time is local read time, never labelled ledger time.
+    expect(container.textContent).toContain("not ledger time");
+    expect(container.textContent).not.toContain("Ledger time");
+  });
+
+  it("unknown freshness and truncation are surfaced, not hidden", async () => {
+    await render(async () => ({
+      events: [
+        {
+          seq: 1,
+          event_id: "evt-1",
+          name: "stream_created",
+          ledger: 100,
+          ledger_closed_at: new Date(1000 * 1000).toISOString(),
+          tx_hash: "abc",
+          payload: {
+            sender: stream.sender,
+            deposit: "360000",
+            start_time: 1000,
+            end_time: 4600,
+          },
+        },
+      ] as never[],
+      next_cursor: null,
+      truncated: true,
+    }) as never);
+    expect(
+      container.querySelector('[data-testid="timeline-freshness-unknown"]')
+    ).not.toBeNull();
+    expect(
+      container.querySelector('[data-testid="timeline-truncated"]')
+    ).not.toBeNull();
+    expect(
+      container.querySelector('[data-testid="timeline-stale"]')
+    ).toBeNull();
   });
 });

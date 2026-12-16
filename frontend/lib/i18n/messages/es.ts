@@ -359,6 +359,9 @@ export const es: Record<MessageKey, string> = {
 
   "timeline.title": "Historial del stream",
   "timeline.ledgerTime": "Hora del ledger {time}",
+  "timeline.snapshotTime": "Instantánea leída a las {time} (hora local, no hora del ledger)",
+  "timeline.freshnessUnknown": "Actualidad del indexador desconocida: no se pudo verificar cuánto va atrasado este historial respecto a la punta de la cadena.",
+  "timeline.truncated": "El historial no se pudo cargar por completo; se muestran los eventos cargados hasta ahora. Pueden faltar eventos recientes.",
   "timeline.stale": "El indexador va atrasado: historial hasta el ledger {ledger}. Pueden faltar eventos recientes.",
   "timeline.unavailable": "El historial del indexador no está disponible. Se muestra una instantánea directa del contrato, sin historial.",
   "timeline.fallbackSnapshot": "Instantánea del contrato (indexador no disponible)",

@@ -354,6 +354,9 @@ export const en = {
 
   "timeline.title": "Stream timeline",
   "timeline.ledgerTime": "Ledger time {time}",
+  "timeline.snapshotTime": "Snapshot read at {time} (local time, not ledger time)",
+  "timeline.freshnessUnknown": "Indexer freshness unknown: could not verify how far behind the chain tip this history is.",
+  "timeline.truncated": "History could not be loaded in full; showing the events loaded so far. Newer events may be missing.",
   "timeline.stale": "Indexer is behind: showing history up to ledger {ledger}. Newer events may be missing.",
   "timeline.unavailable": "Indexer history is unavailable. Showing a direct contract-read snapshot instead — no history is shown.",
   "timeline.fallbackSnapshot": "Contract snapshot (indexer unavailable)",

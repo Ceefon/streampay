@@ -99,6 +99,53 @@ describe("buildTimeline", () => {
     expect(resumed.segmentBefore?.accruedDelta).toBe(0n);
   });
 
+  it("resume shifts both window ends: accrued does not drop", () => {
+    const entries = buildTimeline(seededHistory(), "7");
+    // Pause at t=2800: deposit 720000 over [1000,4600), 1800s elapsed.
+    expect(entries[3]!.totalsAfter.accrued).toBe(360000n);
+    // Resume at t=3700 shifts window to [1900,5500): same 1800s elapsed,
+    // accrued unchanged (was 288000 when only the end moved).
+    expect(entries[4]!.totalsAfter.accrued).toBe(360000n);
+    expect(entries[4]!.totalsAfter.claimable).toBe(270000n);
+    expect(entries[4]!.totalsAfter.refundable).toBe(360000n);
+    // Batch withdraw at t=4600: 2700s elapsed of 3600 -> 540000 accrued.
+    expect(entries[5]!.totalsAfter.accrued).toBe(540000n);
+    expect(entries[5]!.totalsAfter.claimable).toBe(440000n);
+    expect(entries[5]!.totalsAfter.refundable).toBe(180000n);
+  });
+
+  it("rate change uses segments/owed_at_change, never re-prices the past", () => {
+    const entries = buildTimeline([
+      event(1, "stream_created", 100, 1000, {
+        sender: SENDER, recipient: RECIPIENT, deposit: "360000",
+        start_time: 1000, end_time: 4600,
+      }),
+      // At t=2800 owed is 180000 (1800s @100/s); new rate 50/s over the
+      // remaining 1800s reserves 90000; deposit becomes 270000.
+      event(2, "rate_change_accepted", 110, 2800, {
+        accepted_by: RECIPIENT, new_amount_per_second: "50",
+        effective_from: 2800, owed_at_change: "180000",
+        reserved_at_new_rate: "90000", adjustment: "-90000",
+        deposit: "270000",
+      }),
+      event(3, "withdrawn", 120, 3700, {
+        recipient: RECIPIENT, amount: "225000", withdrawn_total: "225000",
+      }),
+      event(4, "stream_swept", 130, 4600, { refund_target: SENDER }),
+    ], "7");
+    // Accrued at acceptance is exactly owed_at_change, not 270000*1800/3600.
+    expect(entries[1]!.totalsAfter).toMatchObject({
+      deposit: 270000n, accrued: 180000n, claimable: 180000n, refundable: 90000n,
+    });
+    // Half the tail elapsed: 180000 + 45000.
+    expect(entries[2]!.totalsAfter.accrued).toBe(225000n);
+    expect(entries[2]!.totalsAfter.claimable).toBe(0n);
+    expect(entries[2]!.segmentBefore?.accruedDelta).toBe(45000n);
+    expect(entries[2]!.segmentBefore?.ratePerSecond).toBe(50n);
+    // Full deposit accrued by end.
+    expect(entries[3]!.totalsAfter.accrued).toBe(270000n);
+  });
+
   it("unknown/future event types render generically, never crash", () => {
     const entries = buildTimeline([
       ...seededHistory().slice(0, 1),
@@ -139,6 +186,7 @@ describe("fallback + freshness (data honesty)", () => {
     const entries = buildFallbackTimeline(stream, 1900n);
     expect(entries).toHaveLength(1);
     expect(entries[0]!.kind).toBe("snapshot");
+    expect(entries[0]!.timeKind).toBe("snapshot");
     expect(entries[0]!.totalsAfter).toMatchObject({
       deposit: 360000n, withdrawn: 90000n, accrued: 90000n, claimable: 0n,
     });
@@ -151,6 +199,11 @@ describe("fallback + freshness (data honesty)", () => {
       .toMatchObject({ state: "live" });
     expect(assessTimelineFreshness({ lastSyncedLedger: null, tipLedger: null, error: "down" }))
       .toMatchObject({ state: "unavailable" });
+    // Missing either side of the synced-vs-tip pair is unknown, not live.
+    expect(assessTimelineFreshness({ lastSyncedLedger: 100, tipLedger: null }))
+      .toMatchObject({ state: "unknown" });
+    expect(assessTimelineFreshness({ lastSyncedLedger: null, tipLedger: 200 }))
+      .toMatchObject({ state: "unknown" });
   });
 });
 
