@@ -94,6 +94,7 @@ export interface MessageParams {
   "timeline.snapshotTime": { time: string };
   "timeline.stale": { ledger: number };
   "timeline.totals": { withdrawn: string; claimable: string; refundable: string };
+  "timeline.snapshotTotals": { deposit: string; withdrawn: string };
   "timeline.segment": { amount: string; seconds: number };
   "timeline.page": { page: number; pages: number };
   "timeline.kind": { kind: string };
@@ -178,6 +179,7 @@ export const MESSAGE_SAMPLES: { [K in keyof MessageParams]: MessageParams[K] } =
   "timeline.snapshotTime": { time: "2026-01-01T00:00:00Z" },
   "timeline.stale": { ledger: 123456 },
   "timeline.totals": { withdrawn: "1,5", claimable: "0,5", refundable: "2,0" },
+  "timeline.snapshotTotals": { deposit: "3,0", withdrawn: "1,5" },
   "timeline.segment": { amount: "0,5", seconds: 3600 },
   "timeline.page": { page: 1, pages: 3 },
   "timeline.kind": { kind: "withdrawn" },

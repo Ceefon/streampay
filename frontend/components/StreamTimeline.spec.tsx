@@ -81,6 +81,13 @@ describe("StreamTimeline", () => {
     ).toContain("unavailable");
     expect(container.textContent).toContain("Contract snapshot");
     expect(container.querySelectorAll("li")).toHaveLength(1);
+    // Claimable/refundable cannot be derived from deposit alone (paused or
+    // rate-changed streams): shown unknown, with deposit/withdrawn only.
+    expect(container.textContent).toContain(
+      "Claimable and refundable unknown without indexer history"
+    );
+    expect(container.textContent).not.toMatch(/Claimable [0-9]/);
+    expect(container.textContent).not.toMatch(/Refundable [0-9]/);
   });
 
   it("lagging indexer shows stale badge with last-synced ledger", async () => {

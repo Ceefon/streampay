@@ -367,6 +367,7 @@ export const es: Record<MessageKey, string> = {
   "timeline.fallbackSnapshot": "Instantánea del contrato (indexador no disponible)",
   "timeline.empty": "Aún no hay eventos para este stream.",
   "timeline.totals": "Retirado {withdrawn} · Reclamable {claimable} · Reembolsable {refundable}",
+  "timeline.snapshotTotals": "Depósito {deposit} · Retirado {withdrawn} · Reclamable y reembolsable desconocidos sin historial del indexador",
   "timeline.segment": "Acumulado {amount} en {seconds, number}s de streaming activo",
   "timeline.tx": "Transacción",
   "timeline.page": "Página {page, number} de {pages, number}",

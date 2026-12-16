@@ -215,11 +215,32 @@ export default function StreamTimeline({
               )}
             </p>
             <p className="muted">
-              {t("timeline.totals", {
-                withdrawn: formatToken(entry.totalsAfter.withdrawn, decimals),
-                claimable: formatToken(entry.totalsAfter.claimable, decimals),
-                refundable: formatToken(entry.totalsAfter.refundable, decimals),
-              })}
+              {entry.totalsAfter.claimable === null ||
+              entry.totalsAfter.refundable === null
+                ? // Snapshot without indexer history: claimable/refundable
+                  // cannot be derived from deposit alone (paused or
+                  // rate-changed streams), so they are unknown, not guessed.
+                  t("timeline.snapshotTotals", {
+                    deposit: formatToken(entry.totalsAfter.deposit, decimals),
+                    withdrawn: formatToken(
+                      entry.totalsAfter.withdrawn,
+                      decimals
+                    ),
+                  })
+                : t("timeline.totals", {
+                    withdrawn: formatToken(
+                      entry.totalsAfter.withdrawn,
+                      decimals
+                    ),
+                    claimable: formatToken(
+                      entry.totalsAfter.claimable,
+                      decimals
+                    ),
+                    refundable: formatToken(
+                      entry.totalsAfter.refundable,
+                      decimals
+                    ),
+                  })}
             </p>
           </li>
         ))}

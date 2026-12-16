@@ -63,9 +63,15 @@ export type TimelineKind =
 export interface TimelineTotals {
   deposit: bigint;
   withdrawn: bigint;
-  accrued: bigint;
-  claimable: bigint;
-  refundable: bigint;
+  /**
+   * Accrued/claimable/refundable are `null` when they cannot be derived
+   * honestly from the available data (the indexer-down snapshot: see
+   * {@link buildFallbackTimeline}). Unknown is shown as unknown — never
+   * as a guessed number.
+   */
+  accrued: bigint | null;
+  claimable: bigint | null;
+  refundable: bigint | null;
 }
 
 export interface AccrualSegment {
@@ -503,29 +509,22 @@ export function buildTimeline(
 }
 
 /**
- * Indexer-down fallback: one labelled contract-read snapshot entry with
- * current totals. No history is invented.
+ * Indexer-down fallback: one labelled contract-read snapshot entry.
+ * No history is invented.
+ *
+ * Only deposit and withdrawn are shown. Accrued/claimable/refundable are
+ * `null` (unknown): a `StreamView` carries neither `paused_at` nor the
+ * rate segments, so the single-window formula (deposit over
+ * [startTime, endTime) up to now) overstates claimable on a paused stream
+ * (accrual is frozen at the pause point) and on a rate-changed stream
+ * (the past was priced at the old rate). This snapshot is shown exactly
+ * when the indexer is down and users cannot check it against history, so
+ * it must not present a number the contract may not owe.
  */
 export function buildFallbackTimeline(
   stream: StreamView,
   nowSeconds: bigint
 ): TimelineEntry[] {
-  const deposit = BigInt(stream.deposit);
-  const withdrawn = BigInt(stream.withdrawn);
-  const duration = BigInt(stream.endTime - stream.startTime);
-  const elapsed =
-    nowSeconds <= BigInt(stream.startTime)
-      ? 0n
-      : nowSeconds - BigInt(stream.startTime) > duration
-        ? duration
-        : nowSeconds - BigInt(stream.startTime);
-  let accrued = 0n;
-  try {
-    accrued = streamedAt(deposit, duration, elapsed);
-  } catch {
-    accrued = deposit;
-  }
-  const terminal = stream.status !== "Active";
   return [
     {
       id: `snapshot:${stream.id}`,
@@ -539,11 +538,11 @@ export function buildFallbackTimeline(
       amount: null,
       txHash: null,
       totalsAfter: {
-        deposit,
-        withdrawn,
-        accrued,
-        claimable: terminal || accrued <= withdrawn ? 0n : accrued - withdrawn,
-        refundable: terminal || deposit <= accrued ? 0n : deposit - accrued,
+        deposit: BigInt(stream.deposit),
+        withdrawn: BigInt(stream.withdrawn),
+        accrued: null,
+        claimable: null,
+        refundable: null,
       },
       segmentBefore: null,
     },

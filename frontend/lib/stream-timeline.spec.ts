@@ -187,9 +187,29 @@ describe("fallback + freshness (data honesty)", () => {
     expect(entries).toHaveLength(1);
     expect(entries[0]!.kind).toBe("snapshot");
     expect(entries[0]!.timeKind).toBe("snapshot");
-    expect(entries[0]!.totalsAfter).toMatchObject({
-      deposit: 360000n, withdrawn: 90000n, accrued: 90000n, claimable: 0n,
+    // Only deposit/withdrawn are known from a contract read; the rest is
+    // unknown, never derived from the deposit-over-window formula.
+    expect(entries[0]!.totalsAfter).toEqual({
+      deposit: 360000n, withdrawn: 90000n,
+      accrued: null, claimable: null, refundable: null,
     });
+  });
+
+  it("fallback never overstates claimable on paused/rate-changed streams", () => {
+    // A stream paused at t=1900 (900s in, 90000 accrued, all withdrawn) or
+    // rate-changed down mid-window: a StreamView carries neither
+    // paused_at nor rate segments, so at t=3700 the naive formula
+    // (360000 over [1000,4600)) would claim 270000 accrued / 180000
+    // claimable — more than the contract owes. The snapshot must not
+    // present that number at any point in or after the window.
+    for (const now of [1900n, 3700n, 4600n, 999999n]) {
+      const entries = buildFallbackTimeline(stream, now);
+      expect(entries[0]!.totalsAfter.accrued).toBeNull();
+      expect(entries[0]!.totalsAfter.claimable).toBeNull();
+      expect(entries[0]!.totalsAfter.refundable).toBeNull();
+      expect(entries[0]!.totalsAfter.deposit).toBe(360000n);
+      expect(entries[0]!.totalsAfter.withdrawn).toBe(90000n);
+    }
   });
 
   it("lagging and unavailable states are explicit", () => {

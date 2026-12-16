@@ -362,6 +362,7 @@ export const en = {
   "timeline.fallbackSnapshot": "Contract snapshot (indexer unavailable)",
   "timeline.empty": "No events yet for this stream.",
   "timeline.totals": "Withdrawn {withdrawn} · Claimable {claimable} · Refundable {refundable}",
+  "timeline.snapshotTotals": "Deposit {deposit} · Withdrawn {withdrawn} · Claimable and refundable unknown without indexer history",
   "timeline.segment": "Accrued {amount} over {seconds, number}s of active streaming",
   "timeline.tx": "Transaction",
   "timeline.page": "Page {page, number} of {pages, number}",
