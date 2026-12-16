@@ -553,20 +553,24 @@ def run_subscription(
 ) -> int:
     """Run ``handler`` per event, checkpointing only after it succeeds.
     A handler exception stops the run without checkpointing that event.
-    ``Gap`` items are passed to ``config.on_error`` as SubscriptionError.
+    A ``Gap`` (drop_oldest overflow) stops the run by raising
+    ``SubscriptionError`` — like the Rust client — whether or not
+    ``config.on_error`` is set (it is notified first when set): continuing
+    would ack later events and move the checkpoint past the dropped ones,
+    silently losing them. Resync from a snapshot / replay instead.
     Returns the number of events handled."""
     handled = 0
     subscription = subscribe_events(stream_id, config)
     try:
         for item in subscription:
             if isinstance(item, Gap):
+                error = SubscriptionError(
+                    f"dropped {item.dropped} buffered events (drop_oldest overflow); "
+                    "resync required"
+                )
                 if config.on_error is not None:
-                    config.on_error(
-                        SubscriptionError(
-                            f"dropped {item.dropped} buffered events (drop_oldest overflow)"
-                        )
-                    )
-                continue
+                    config.on_error(error)
+                raise error
             handler(item)
             subscription.ack(item)
             handled += 1
@@ -694,19 +698,21 @@ async def run_subscription_async(
     max_events: Optional[int] = None,
 ) -> int:
     """Async counterpart of ``run_subscription``; handler may be sync or
-    return an awaitable. Checkpoint advances only after handler success."""
+    return an awaitable. Checkpoint advances only after handler success,
+    and a ``Gap`` raises ``SubscriptionError`` (notifying ``on_error``
+    first when set) instead of continuing past the dropped events."""
     handled = 0
     subscription = subscribe_events_async(stream_id, config)
     try:
         async for item in subscription:
             if isinstance(item, Gap):
+                error = SubscriptionError(
+                    f"dropped {item.dropped} buffered events (drop_oldest overflow); "
+                    "resync required"
+                )
                 if config.on_error is not None:
-                    config.on_error(
-                        SubscriptionError(
-                            f"dropped {item.dropped} buffered events (drop_oldest overflow)"
-                        )
-                    )
-                continue
+                    config.on_error(error)
+                raise error
             result = handler(item)
             if asyncio.iscoroutine(result):
                 await result

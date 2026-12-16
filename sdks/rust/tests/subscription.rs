@@ -179,6 +179,48 @@ fn resync_required_is_typed_and_terminal() {
 }
 
 #[test]
+fn resync_required_mid_buffer_fill_is_terminal_after_buffered_events() {
+    // Regression: a ResyncRequired hit while opportunistically filling
+    // the buffer (after a good event) used to schedule a reconnect,
+    // silently continuing past the gap. It must be terminal there too:
+    // the buffered good event is delivered (and checkpointed) first,
+    // then the typed error, and no reconnect is attempted.
+    let transport = FixtureTransport::default();
+    transport.scripts.lock().unwrap().extend([
+        vec![
+            Ok(ev(1)),
+            Err(SubscriptionError::ResyncRequired {
+                cursor: Some("evt-1".into()),
+            }),
+        ],
+        // Must never be consumed: no reconnect past a resync signal.
+        vec![Ok(ev(2))],
+    ]);
+    let cursors = Arc::clone(&transport.cursors);
+    let mut sub = subscription(transport, config());
+    let mut seen = Vec::new();
+    let result = block_on(run_subscription(
+        &mut sub,
+        |event| {
+            seen.push(event.id.clone());
+            Ok(())
+        },
+        None,
+    ));
+    assert_eq!(seen, ["evt-1"], "good event first");
+    assert!(
+        matches!(result, Err(SubscriptionError::ResyncRequired { .. })),
+        "then the resync error: {result:?}"
+    );
+    assert_eq!(sub.checkpoint_cursor(), Some("evt-1"));
+    assert_eq!(
+        cursors.lock().unwrap().len(),
+        1,
+        "no reconnect may be scheduled past ResyncRequired"
+    );
+}
+
+#[test]
 fn drop_oldest_signals_gap_and_buffer_is_bounded() {
     use futures_core::Stream;
     let transport = FixtureTransport::default();

@@ -23,11 +23,15 @@ Issue #820.
   the transport is not polled while the buffer (default 128) is full —
   memory never grows unbounded under a slow consumer. `drop_oldest`: the
   oldest buffered event is discarded and a `Gap` delivery signals how
-  many were dropped; treat it as a resync signal, never ignore it.
+  many were dropped; treat it as a resync signal, never ignore it. The
+  `run_subscription` runners (both languages, sync and async) stop and
+  raise on a `Gap` rather than continuing — continuing would ack later
+  events and move the checkpoint past the dropped ones.
 - **Gap / resync.** HTTP 410 or a `resync_required` frame raises the typed
-  `ResyncRequired` error (terminal, not retried): rebuild local state
-  from a snapshot, clear the checkpoint, resubscribe. The client never
-  silently restarts from genesis.
+  `ResyncRequired` error (terminal, not retried — including when it
+  arrives mid-stream after good events, which are delivered first):
+  rebuild local state from a snapshot, clear the checkpoint,
+  resubscribe. The client never silently restarts from genesis.
 - **Checkpoint corruption fails loudly** (`CheckpointCorrupt`) with the
   recovery path, instead of silently restarting from genesis.
 - **Retracted/reorg tombstones** (see [OUTBOX.md](OUTBOX.md)) are

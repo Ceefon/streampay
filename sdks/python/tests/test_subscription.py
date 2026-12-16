@@ -4,6 +4,7 @@ import json
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -19,6 +20,7 @@ from streampay import (  # noqa: E402
     ResyncRequired,
     SqliteCheckpointStore,
     SubscriptionConfig,
+    SubscriptionError,
     parse_feed_event,
     run_subscription,
     run_subscription_async,
@@ -123,6 +125,75 @@ class SubscriptionTest(unittest.TestCase):
         self.assertTrue(gaps, "overflow must be signalled, never silent")
         self.assertLessEqual(len(events), 4)
         self.assertGreater(gaps[0].dropped, 0)
+
+    def _gap_transport(self, release):
+        # evt-1 first; the rest only once the handler releases them, while
+        # it is still busy — so drop_oldest overflow (and a Gap) is forced.
+        def transport(stream_id, cursor):
+            yield ev(1)
+            release.wait(timeout=5)
+            for i in range(2, 21):
+                yield ev(i)
+
+        return transport
+
+    def test_run_subscription_gap_raises_without_on_error_and_holds_checkpoint(self):
+        # Regression: a Gap was only reported when on_error was set, and
+        # the run continued — the next ack moved the checkpoint past the
+        # dropped events. It must stop/raise like the Rust client.
+        release = threading.Event()
+        store = InMemoryCheckpointStore()
+        seen = []
+
+        def handler(event):
+            seen.append(event.id)
+            release.set()
+            time.sleep(0.3)  # producer overflows the capacity-2 buffer
+
+        with self.assertRaises(SubscriptionError):
+            run_subscription(
+                "7",
+                config(
+                    transport=self._gap_transport(release),
+                    checkpoint_store=store,
+                    buffer_capacity=2,
+                    overflow=OverflowPolicy.DROP_OLDEST,
+                    # deliberately no on_error
+                ),
+                handler,
+            )
+        self.assertEqual(seen, ["evt-1"])
+        self.assertEqual(store.load("stream:7"), "evt-1")
+
+    def test_run_subscription_async_gap_raises_and_holds_checkpoint(self):
+        release = threading.Event()
+        store = InMemoryCheckpointStore()
+        seen = []
+        reported = []
+
+        async def main():
+            async def handler(event):
+                seen.append(event.id)
+                release.set()
+                await asyncio.sleep(0.3)
+
+            await run_subscription_async(
+                "7",
+                config(
+                    transport=self._gap_transport(release),
+                    checkpoint_store=store,
+                    buffer_capacity=2,
+                    overflow=OverflowPolicy.DROP_OLDEST,
+                    on_error=reported.append,
+                ),
+                handler,
+            )
+
+        with self.assertRaises(SubscriptionError):
+            asyncio.run(main())
+        self.assertEqual(seen, ["evt-1"])
+        self.assertEqual(store.load("stream:7"), "evt-1")
+        self.assertEqual(len(reported), 1)  # on_error still notified
 
     def test_checkpoint_stores_and_corruption_fails_loudly(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -275,6 +275,11 @@ pub struct Subscription<T: EventTransport, S: CheckpointStore> {
     received_cursor: Option<String>,
     state: State<T::Connection>,
     buffer: VecDeque<Delivery>,
+    /// Terminal error (e.g. ResyncRequired) hit while filling the buffer:
+    /// buffered events are delivered first, then this error, then the
+    /// stream ends. Never reconnect past it — that would silently
+    /// continue past the gap the server just signalled.
+    pending_terminal: Option<SubscriptionError>,
     dropped: usize,
     seen: VecDeque<String>,
     seen_set: HashSet<String>,
@@ -321,6 +326,7 @@ impl<T: EventTransport, S: CheckpointStore> Subscription<T, S> {
             key,
             state: State::Done, // replaced on first poll (needs &mut transport)
             buffer: VecDeque::new(),
+            pending_terminal: None,
             dropped: 0,
             seen: VecDeque::new(),
             seen_set: HashSet::new(),
@@ -503,6 +509,9 @@ where
             if let Some(delivery) = this.buffer.pop_front() {
                 return Poll::Ready(Some(Ok(delivery)));
             }
+            if let Some(error) = this.pending_terminal.take() {
+                return Poll::Ready(Some(Err(error)));
+            }
             match &mut this.state {
                 State::Done => {
                     if this.attempt == 0 && this.received_cursor == this.checkpoint_cursor {
@@ -574,6 +583,20 @@ where
                                 match connection.poll_next(cx) {
                                     Poll::Ready(Some(Ok(event))) => {
                                         this.accept(event);
+                                    }
+                                    Poll::Ready(Some(Err(
+                                        error @ SubscriptionError::ResyncRequired { .. },
+                                    ))) => {
+                                        // Terminal, exactly as on the first
+                                        // poll of a connection: do not
+                                        // schedule a reconnect that would
+                                        // resume past the gap. Buffered
+                                        // events are delivered first, then
+                                        // this error (see pending_terminal).
+                                        this.state = State::Done;
+                                        this.attempt = u32::MAX;
+                                        this.pending_terminal = Some(error);
+                                        break;
                                     }
                                     Poll::Ready(Some(Err(error))) => {
                                         let _ = this.schedule_reconnect(Some(error));
