@@ -163,8 +163,13 @@ def classify_error(error: BaseException) -> dict:
         or (isinstance(status, int) and status in _NETWORK_STATUSES)
     ):
         return dict(SYNTHETIC_ERROR_TAXONOMY["transport.network"])
-    # urllib wraps the socket failure as .reason; other wrappers use cause.
-    for cause in (getattr(error, "reason", None), error.__cause__, error.__context__):
+    # urllib wraps the socket failure as .reason; other wrappers chain the
+    # original failure explicitly with ``raise ... from`` (__cause__).
+    # __context__ is deliberately not followed: it is only the error that
+    # happened to be handled when this one was raised, so following it would
+    # classify e.g. a PermissionError raised while handling a connection
+    # failure as a retryable network error.
+    for cause in (getattr(error, "reason", None), error.__cause__):
         if isinstance(cause, BaseException) and cause is not error:
             classified = classify_error(cause)
             if classified["machine_code"] != "unknown":

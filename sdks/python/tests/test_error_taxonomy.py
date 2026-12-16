@@ -127,6 +127,31 @@ class TaxonomyParityTest(unittest.TestCase):
             error.status = status  # type: ignore[attr-defined]
             self.assertEqual(classify_error(error)["machine_code"], machine, status)
 
+    def test_implicit_context_is_not_followed(self):
+        # A PermissionError raised while handling a ConnectionError gets the
+        # connection failure as __context__ only; that must not make it a
+        # retryable network error.
+        try:
+            try:
+                raise ConnectionError("down")
+            except ConnectionError:
+                raise PermissionError("denied")
+        except PermissionError as error:
+            self.assertIsInstance(error.__context__, ConnectionError)
+            self.assertIsNone(error.__cause__)
+            self.assertEqual(classify_error(error)["category"], "unknown")
+            self.assertFalse(is_retryable_error(error))
+        # An explicit cause (raise ... from) is still followed.
+        try:
+            try:
+                raise ConnectionError("down")
+            except ConnectionError as cause:
+                raise PermissionError("denied") from cause
+        except PermissionError as error:
+            self.assertIsInstance(error.__cause__, ConnectionError)
+            self.assertEqual(classify_error(error)["category"], "network")
+            self.assertTrue(is_retryable_error(error))
+
 
 if __name__ == "__main__":
     unittest.main()
