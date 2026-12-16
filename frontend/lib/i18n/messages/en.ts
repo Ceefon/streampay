@@ -351,6 +351,20 @@ export const en = {
   "share.copied": "Payment link copied to clipboard.",
   "share.copiedButton": "Copied!",
   "share.copyFailed": "Could not copy the link. Select it and copy manually.",
+
+  "timeline.title": "Stream timeline",
+  "timeline.ledgerTime": "Ledger time {time}",
+  "timeline.stale": "Indexer is behind: showing history up to ledger {ledger}. Newer events may be missing.",
+  "timeline.unavailable": "Indexer history is unavailable. Showing a direct contract-read snapshot instead — no history is shown.",
+  "timeline.fallbackSnapshot": "Contract snapshot (indexer unavailable)",
+  "timeline.empty": "No events yet for this stream.",
+  "timeline.totals": "Withdrawn {withdrawn} · Claimable {claimable} · Refundable {refundable}",
+  "timeline.segment": "Accrued {amount} over {seconds, number}s of active streaming",
+  "timeline.tx": "Transaction",
+  "timeline.page": "Page {page, number} of {pages, number}",
+  "timeline.previous": "Previous",
+  "timeline.next": "Next",
+  "timeline.kind": "{kind, select, created {Stream created} topped_up {Top-up} withdrawn {Withdrawal} paused {Paused} resumed {Resumed} rate_change_proposed {Rate change proposed} rate_change_accepted {Rate change accepted} transfer {Transfer} dispute {Dispute} cancelled {Stream cancelled} depleted {Stream depleted} swept {Stream swept} snapshot {Contract snapshot} other {Event}}",
 } as const;
 
 export type MessageKey = keyof typeof en;

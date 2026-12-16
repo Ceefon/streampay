@@ -345,4 +345,18 @@ export const de: Record<MessageKey, string> = {
   "share.copiedButton": "Kopiert!",
   "share.copyFailed":
     "Der Link konnte nicht kopiert werden. Markiere ihn und kopiere ihn manuell.",
+
+  "timeline.title": "Stream-Verlauf",
+  "timeline.ledgerTime": "Ledger-Zeit {time}",
+  "timeline.stale": "Der Indexer ist im Rückstand: Verlauf bis Ledger {ledger}. Neuere Ereignisse können fehlen.",
+  "timeline.unavailable": "Der Indexer-Verlauf ist nicht verfügbar. Stattdessen wird eine direkte Contract-Momentaufnahme gezeigt — kein Verlauf.",
+  "timeline.fallbackSnapshot": "Contract-Momentaufnahme (Indexer nicht verfügbar)",
+  "timeline.empty": "Noch keine Ereignisse für diesen Stream.",
+  "timeline.totals": "Abgehoben {withdrawn} · Beanspruchen {claimable} · Rückerstattbar {refundable}",
+  "timeline.segment": "{amount} über {seconds, number}s aktives Streaming aufgelaufen",
+  "timeline.tx": "Transaktion",
+  "timeline.page": "Seite {page, number} von {pages, number}",
+  "timeline.previous": "Zurück",
+  "timeline.next": "Weiter",
+  "timeline.kind": "{kind, select, created {Stream erstellt} topped_up {Aufstockung} withdrawn {Abhebung} paused {Pausiert} resumed {Fortgesetzt} rate_change_proposed {Ratenänderung vorgeschlagen} rate_change_accepted {Ratenänderung angenommen} transfer {Übertragung} dispute {Streitfall} cancelled {Stream abgebrochen} depleted {Stream erschöpft} swept {Stream bereinigt} snapshot {Contract-Momentaufnahme} other {Ereignis}}",
 };

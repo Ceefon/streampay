@@ -90,6 +90,12 @@ export interface MessageParams {
   "notFound.stream.malformedBody": { id: string };
   "notFound.address.malformedBody": { address: string };
   "settings.theme.current": { theme: string };
+  "timeline.ledgerTime": { time: string };
+  "timeline.stale": { ledger: number };
+  "timeline.totals": { withdrawn: string; claimable: string; refundable: string };
+  "timeline.segment": { amount: string; seconds: number };
+  "timeline.page": { page: number; pages: number };
+  "timeline.kind": { kind: string };
 }
 
 export type ParamsOf<K extends MessageKey> = K extends keyof MessageParams
@@ -167,6 +173,12 @@ export const MESSAGE_SAMPLES: { [K in keyof MessageParams]: MessageParams[K] } =
   "notFound.stream.malformedBody": { id: "abc" },
   "notFound.address.malformedBody": { address: "GABC" },
   "settings.theme.current": { theme: "Dark" },
+  "timeline.ledgerTime": { time: "2026-01-01T00:00:00Z" },
+  "timeline.stale": { ledger: 123456 },
+  "timeline.totals": { withdrawn: "1,5", claimable: "0,5", refundable: "2,0" },
+  "timeline.segment": { amount: "0,5", seconds: 3600 },
+  "timeline.page": { page: 1, pages: 3 },
+  "timeline.kind": { kind: "withdrawn" },
 };
 
 /** Every key, in catalog order. Used by the snapshot suite and the CI check. */
