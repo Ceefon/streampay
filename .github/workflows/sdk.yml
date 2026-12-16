@@ -153,8 +153,8 @@ jobs:
         run: cargo test --manifest-path sdks/rust/Cargo.toml
 
       - name: Install Python SDK
-              run: python3 -m pip install ./sdks/python
-              - name: Python SDK tests
+          run: python3 -m pip install ./sdks/python
+          - name: Python SDK tests
         env:
           PYTHONPATH: sdks/python
         run: python3 -m unittest discover -s sdks/python/tests -p "test_*.py" -v
