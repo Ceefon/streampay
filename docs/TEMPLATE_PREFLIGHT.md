@@ -18,8 +18,11 @@ contract error mirrored:
   duration, min/max rate floors/ceilings, for the minimum deposit and for
   an instantiation deposit when given. A zero bound disables that check,
   exactly as onchain. Token-specific policy takes precedence over the
-  global default; resolution happens onchain in `get_stream_policy(token)`
-  and the report records the source.
+  global default; resolution happens onchain in `get_stream_policy(token)`.
+  The report records the source accurately: the global default is also
+  read via `get_stream_policy(None)` and compared
+  (`resolvePolicySource`), so a policy that fell back to the global
+  default is labelled `global`, never `token`.
 - Asset allowlist (`policy.rs::check_asset_allowed`): rejected only when
   explicitly removed.
 
@@ -37,10 +40,16 @@ means no policy is set onchain, so policy bounds genuinely do not bind.
 `simulateTemplate` evaluates accrued / withdrawable / recipient-on-cancel /
 refundable-on-cancel at user-chosen timestamps with contract-identical
 integer math (`streamedAt`: floor division, clamp to deposit; cancellation
-split mirrors `cancel_amounts`). `buildPreflightReport` produces an
+split mirrors `cancel_amounts`). A point whose accrual math overflows
+u128 is `unverified` with null amounts (onchain: `MathOverflow`), never
+the full deposit shown as accrued mid-stream. `buildPreflightReport` produces an
 exportable JSON report (schema v1, `indicative: true`) suitable for
-attaching to a governance proposal; the `TemplatePreflight` component
-renders verdict, rules, simulation table, and a JSON download.
+attaching to a governance proposal. The tool is mounted on the
+simulator page (`/simulator`): `TemplatePreflightPanel` provides the
+proposal inputs and the live policy read, and `TemplatePreflight`
+renders verdict, policy source, rules, simulation table, and a JSON
+download. Until the live read for the current token resolves, the
+verdict is "cannot verify".
 
 Drift risk: the validator mirrors contract bounds in TypeScript. The
 shared fixture matrix (`frontend/lib/__fixtures__/template-preflight.json`)

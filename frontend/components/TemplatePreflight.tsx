@@ -78,6 +78,18 @@ export default function TemplatePreflight({
           {String(result.rate)}/s)
         </p>
       )}
+      {policyInput.status === "loaded" ? (
+        <p className="muted" data-testid="preflight-policy-source">
+          Policy source: {policyInput.source} (fetched {policyInput.fetchedAt})
+        </p>
+      ) : null}
+      {points.some((point) => point.status === "unverified") ? (
+        <p role="alert" data-testid="preflight-simulation-unverified">
+          Simulation unverified: the accrual math overflows u128
+          (MathOverflow onchain), so no payout amounts are shown for the
+          affected points instead of a fabricated full-deposit accrual.
+        </p>
+      ) : null}
       <ul>
         {result.rules.map((rule) => (
           <li key={rule.id} data-rule={rule.id} data-status={rule.status}>
@@ -103,11 +115,19 @@ export default function TemplatePreflight({
         </thead>
         <tbody>
           {points.map((point) => (
-            <tr key={String(point.at)}>
+            <tr key={String(point.at)} data-status={point.status}>
               <td>{String(point.at)}</td>
-              <td>{String(point.accrued)}</td>
-              <td>{String(point.withdrawable)}</td>
-              <td>{String(point.refundableOnCancel)}</td>
+              {point.status === "unverified" ? (
+                <td colSpan={3}>
+                  Unverified — {point.error ?? "simulation unavailable"}
+                </td>
+              ) : (
+                <>
+                  <td>{String(point.accrued)}</td>
+                  <td>{String(point.withdrawable)}</td>
+                  <td>{String(point.refundableOnCancel)}</td>
+                </>
+              )}
             </tr>
           ))}
         </tbody>

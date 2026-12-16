@@ -4,6 +4,7 @@ import fixture from "./__fixtures__/template-preflight.json";
 import type { StreamPolicyView } from "./stream-types";
 import {
   buildPreflightReport,
+  resolvePolicySource,
   simulateTemplate,
   validateTemplatePreflight,
   type PolicyInput,
@@ -96,6 +97,35 @@ describe("template preflight fixture matrix", () => {
     expect(report.indicative).toBe(true);
     expect(() => JSON.stringify(report)).not.toThrow();
   });
+
+  it("policy source: global default is not mislabelled token-specific", () => {
+    const global = { ...fixture.basePolicy };
+    // Effective policy identical to the global default: the token fell
+    // back to the global policy, so the source is "global".
+    expect(resolvePolicySource({ ...global }, global)).toBe("global");
+    // Bounds differing from the global default can only be token-specific.
+    expect(
+      resolvePolicySource({ ...global, minDeposit: "999999" }, global)
+    ).toBe("token");
+    // A policy with no global default set is token-specific.
+    expect(resolvePolicySource({ ...global }, null)).toBe("token");
+    // No effective policy at all.
+    expect(resolvePolicySource(null, null)).toBe("none");
+
+    const report = buildPreflightReport(
+      proposal({}),
+      {
+        status: "loaded",
+        policy: { ...global },
+        assetAllowed: true,
+        source: resolvePolicySource({ ...global }, global),
+        fetchedAt: "2026-01-01T00:00:00Z",
+      },
+      [],
+      "2026-01-01T00:00:00Z"
+    );
+    expect(report.policy).toMatchObject({ status: "loaded", source: "global" });
+  });
 });
 
 describe("template simulator contract fixtures", () => {
@@ -108,13 +138,14 @@ describe("template simulator contract fixtures", () => {
     );
     points.forEach((point, i) => {
       const expected = fixture.simulation.points[i]!;
+      expect(point.status).toBe("ok");
       expect(String(point.accrued)).toBe(expected.accrued);
       expect(String(point.withdrawable)).toBe(expected.withdrawable);
       expect(String(point.recipientOnCancel)).toBe(expected.withdrawable);
       expect(String(point.refundableOnCancel)).toBe(expected.refundableOnCancel);
       // Conservation: accrued + refund == deposit, and the recipient's
       // cancel share is accrued-minus-withdrawn (floored at zero).
-      expect(point.accrued + point.refundableOnCancel).toBe(360000n);
+      expect(point.accrued! + point.refundableOnCancel!).toBe(360000n);
     });
   });
 
@@ -124,7 +155,43 @@ describe("template simulator contract fixtures", () => {
       0n,
       [1n]
     );
+    expect(point!.status).toBe("ok");
     expect(point!.accrued).toBe(333n);
     expect(point!.refundableOnCancel).toBe(667n);
+  });
+
+  it("math overflow mid-stream is unverified, never the full deposit", () => {
+    // deposit * elapsed overflows u128 well before the stream ends:
+    // onchain this is a MathOverflow rejection, not a full payout.
+    const deposit = (1n << 127n).toString();
+    const overflowProposal = proposal({
+      minDeposit: deposit,
+      maxDeposit: deposit,
+      durationSeconds: "3600",
+    });
+    const [point] = simulateTemplate(overflowProposal, 1000n, [2800n]);
+    expect(point!.elapsedSeconds).toBe(1800n); // mid-stream
+    expect(point!.status).toBe("unverified");
+    expect(point!.error).toContain("MathOverflow");
+    expect(point!.accrued).toBeNull();
+    expect(point!.withdrawable).toBeNull();
+    expect(point!.recipientOnCancel).toBeNull();
+    expect(point!.refundableOnCancel).toBeNull();
+
+    const report = buildPreflightReport(
+      overflowProposal,
+      { status: "unavailable", reason: "RPC timeout" },
+      [point!],
+      "2026-01-01T00:00:00Z"
+    );
+    expect(report.simulation[0]).toMatchObject({
+      status: "unverified",
+      accrued: null,
+      withdrawable: null,
+      recipientOnCancel: null,
+      refundableOnCancel: null,
+    });
+    expect(report.simulation[0]!.error).toContain("MathOverflow");
+    expect(() => JSON.stringify(report)).not.toThrow();
   });
 });

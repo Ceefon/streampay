@@ -20,7 +20,9 @@
  *   (floor) and a zero bound disables that check. Token-specific policy
  *   takes precedence over the global default — that resolution happens
  *   onchain in `get_stream_policy(token)`; the caller passes the already
- *   resolved policy plus its source.
+ *   resolved policy plus its source (`resolvePolicySource` derives the
+ *   source by also reading `get_stream_policy(None)`, the global default,
+ *   so a global-default policy is never mislabelled token-specific).
  * - `policy.rs::check_asset_allowed`: an asset is rejected only when
  *   explicitly removed from the allowlist.
  * - Accrual uses `streamedAt` (`lib/oracle.ts`), the vector-tested mirror
@@ -30,7 +32,9 @@
  *
  * Fail-closed: when policy inputs are unavailable (RPC unreachable), every
  * policy-dependent rule is `unverified` and the overall verdict can never
- * be `pass` — it is `unverified` ("cannot verify"), never permissive.
+ * be `pass` — it is `unverified` ("cannot verify"), never permissive. A
+ * simulation point whose accrual math overflows u128 is likewise
+ * `unverified` with null amounts, never the full deposit as accrued.
  */
 
 import { MathOverflowError, streamedAt } from "./oracle.ts";
@@ -48,6 +52,8 @@ export interface TemplateProposal {
   instantiationDeposit?: bigint;
 }
 
+export type PolicySource = "token" | "global" | "none";
+
 export type PolicyInput =
   | {
       status: "loaded";
@@ -55,10 +61,47 @@ export type PolicyInput =
       policy: StreamPolicyView | null;
       /** Allowlist status; `null` = could not be read. */
       assetAllowed: boolean | null;
-      source: "token" | "global" | "none";
+      source: PolicySource;
       fetchedAt: string;
     }
   | { status: "unavailable"; reason: string };
+
+function policiesEqual(
+  a: StreamPolicyView | null,
+  b: StreamPolicyView | null
+): boolean {
+  if (a === null || b === null) return a === b;
+  return (
+    a.minDeposit === b.minDeposit &&
+    a.minDuration === b.minDuration &&
+    a.maxDuration === b.maxDuration &&
+    a.minRate === b.minRate &&
+    a.maxRate === b.maxRate
+  );
+}
+
+/**
+ * Which policy the effective policy came from, given both onchain reads:
+ * `get_stream_policy(token)` (token-specific, falling back to the global
+ * default) and `get_stream_policy(None)` (the global default alone).
+ *
+ * - No effective policy: neither is set (`"none"`).
+ * - Effective policy with no global default, or bounds that differ from
+ *   the global default: it can only be the token-specific policy
+ *   (`"token"`).
+ * - Effective bounds identical to the global default: reported as
+ *   `"global"`. The contract exposes no view that distinguishes a
+ *   token-specific policy set to exactly the global bounds from the
+ *   fallback itself, and the bounds checked are identical either way.
+ */
+export function resolvePolicySource(
+  effective: StreamPolicyView | null,
+  global: StreamPolicyView | null
+): PolicySource {
+  if (effective === null) return "none";
+  if (global === null || !policiesEqual(effective, global)) return "token";
+  return "global";
+}
 
 export type RuleStatus = "pass" | "fail" | "unverified";
 
@@ -363,12 +406,20 @@ export interface SimulationPoint {
   /** Absolute timestamp (seconds) the point is evaluated at. */
   at: bigint;
   elapsedSeconds: bigint;
-  accrued: bigint;
-  withdrawable: bigint;
+  /**
+   * `"unverified"` when the accrual math overflows u128 (the contract
+   * would reject with `MathOverflow`): every amount below is then `null`
+   * rather than a fabricated payout number.
+   */
+  status: "ok" | "unverified";
+  /** Why the point is unverified, when it is. */
+  error?: string;
+  accrued: bigint | null;
+  withdrawable: bigint | null;
   /** Recipient keeps this if cancelled at `at` (accrued - withdrawn). */
-  recipientOnCancel: bigint;
+  recipientOnCancel: bigint | null;
   /** Sender is refunded this if cancelled at `at` (deposit - accrued). */
-  refundableOnCancel: bigint;
+  refundableOnCancel: bigint | null;
 }
 
 /**
@@ -391,13 +442,28 @@ export function simulateTemplate(
     try {
       accrued = streamedAt(deposit, duration, elapsed);
     } catch (error) {
-      if (error instanceof MathOverflowError) accrued = deposit;
-      else throw error;
+      if (error instanceof MathOverflowError) {
+        // Fail closed: onchain this is a MathOverflow rejection, not a
+        // full-deposit payout. Never present the deposit as accrued
+        // mid-stream; the point is unverified with no amounts.
+        return {
+          at,
+          elapsedSeconds: elapsed,
+          status: "unverified" as const,
+          error: `MathOverflow: ${error.message}`,
+          accrued: null,
+          withdrawable: null,
+          recipientOnCancel: null,
+          refundableOnCancel: null,
+        };
+      }
+      throw error;
     }
     const withdrawable = accrued > withdrawn ? accrued - withdrawn : 0n;
     return {
       at,
       elapsedSeconds: elapsed,
+      status: "ok" as const,
       accrued,
       withdrawable,
       recipientOnCancel: withdrawable,
@@ -431,10 +497,13 @@ export interface PreflightReport {
   simulation: Array<{
     at: string;
     elapsedSeconds: string;
-    accrued: string;
-    withdrawable: string;
-    recipientOnCancel: string;
-    refundableOnCancel: string;
+    /** `"unverified"` on math overflow; amounts are then `null`. */
+    status: "ok" | "unverified";
+    error: string | null;
+    accrued: string | null;
+    withdrawable: string | null;
+    recipientOnCancel: string | null;
+    refundableOnCancel: string | null;
   }>;
 }
 
@@ -480,10 +549,19 @@ export function buildPreflightReport(
     simulation: simulation.map((point) => ({
       at: String(point.at),
       elapsedSeconds: String(point.elapsedSeconds),
-      accrued: String(point.accrued),
-      withdrawable: String(point.withdrawable),
-      recipientOnCancel: String(point.recipientOnCancel),
-      refundableOnCancel: String(point.refundableOnCancel),
+      status: point.status,
+      error: point.error ?? null,
+      accrued: point.accrued === null ? null : String(point.accrued),
+      withdrawable:
+        point.withdrawable === null ? null : String(point.withdrawable),
+      recipientOnCancel:
+        point.recipientOnCancel === null
+          ? null
+          : String(point.recipientOnCancel),
+      refundableOnCancel:
+        point.refundableOnCancel === null
+          ? null
+          : String(point.refundableOnCancel),
     })),
   };
 }

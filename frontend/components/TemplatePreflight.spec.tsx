@@ -29,11 +29,14 @@ afterEach(() => {
   container.remove();
 });
 
-function render(policyInput: PolicyInput) {
+function render(
+  policyInput: PolicyInput,
+  proposalOverride: TemplateProposal = proposal
+) {
   act(() => {
     root.render(
       <TemplatePreflight
-        proposal={proposal}
+        proposal={proposalOverride}
         policyInput={policyInput}
         startTime={1000n}
         timestamps={[1000n, 2800n, 4600n]}
@@ -63,6 +66,48 @@ describe("TemplatePreflight", () => {
       .toBe("pass");
     expect(container.textContent).toContain("180000"); // accrued at midpoint
     expect(container.textContent).toContain("Export preflight report");
+  });
+
+  it("shows the global policy source when the policy is the global default", () => {
+    render({
+      status: "loaded",
+      policy: {
+        minDeposit: "1000",
+        minDuration: 60,
+        maxDuration: 86400,
+        minRate: "10",
+        maxRate: "1000",
+      },
+      assetAllowed: true,
+      source: "global",
+      fetchedAt: "2026-01-01T00:00:00Z",
+    });
+    expect(
+      container.querySelector('[data-testid="preflight-policy-source"]')
+        ?.textContent
+    ).toContain("Policy source: global");
+  });
+
+  it("math overflow renders unverified, not the full deposit accrued", () => {
+    const deposit = 1n << 127n;
+    render(
+      { status: "unavailable", reason: "RPC timeout" },
+      { ...proposal, minDeposit: deposit, maxDeposit: deposit }
+    );
+    const alert = container.querySelector(
+      '[data-testid="preflight-simulation-unverified"]'
+    );
+    expect(alert?.textContent).toContain("Simulation unverified");
+    const unverifiedRows = container.querySelectorAll(
+      'tr[data-status="unverified"]'
+    );
+    expect(unverifiedRows.length).toBeGreaterThan(0);
+    for (const row of unverifiedRows) {
+      expect(row.textContent).toContain("Unverified");
+      expect(row.textContent).toContain("MathOverflow");
+      // The full deposit must not appear as an accrued/withdrawable amount.
+      expect(row.textContent).not.toContain(String(deposit));
+    }
   });
 
   it("fail-closed: unreachable RPC renders cannot-verify, not a pass", () => {
