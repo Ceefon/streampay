@@ -19,6 +19,10 @@ on:
   push:
     branches: [main]
   pull_request:
+    # labeled/unlabeled included so applying the deps:acknowledged label
+    # (issue #895) re-runs the dependency diff gate in supply-chain instead
+    # of waiting for the next push.
+    types: [opened, synchronize, reopened, labeled, unlabeled]
 
 permissions:
   contents: read
@@ -1612,6 +1616,47 @@ jobs:
       # Supply-chain PR gates. CYCLONEDX_SPEC is inherited from the job env;
       # the generated SBOM artifact keeps its original SHA-bound name.
       # ------------------------------------------------------------------
+
+      # Dependency diff summary + gate (issue #895). The script compares
+      # the lockfiles at the merge-base against the head and classifies
+      # added/removed/upgraded/downgraded packages per ecosystem. It runs
+      # on every PR because it is a few hundred milliseconds of stdlib
+      # Python: no lockfile change means no comment and a passing step,
+      # and a stale comment from an earlier push gets cleared. High-risk
+      # changes fail here until a maintainer applies the acknowledgement
+      # label from security/sbom-diff-rules.json. The sticky comment is
+      # posted by sbom-diff-comment.yml from the artifact below, since
+      # this workflow token is read-only; the job summary carries the
+      # same text for fork PRs.
+      - name: Dependency diff self-tests
+        if: ${{ always() && !cancelled() && github.event_name == pull_request && steps.paths.outputs.deps == true }}
+        run: |
+          python3 tests/sbom_diff_test.py
+          node --test .github/scripts/sbom_diff_comment.test.js
+
+      - name: Dependency and SBOM diff gate
+        id: depsdiff
+        if: ${{ always() && !cancelled() && github.event_name == pull_request }}
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ,) }}
+        run: |
+          python3 scripts/sbom_diff.py \
+            --git-base "$PR_BASE_SHA" \
+            --git-head HEAD \
+            --labels "$PR_LABELS" \
+            --markdown-out sbom-diff/sbom_diff.md \
+            --json-out sbom-diff/sbom_diff.json \
+            --summary-out "$GITHUB_STEP_SUMMARY" \
+            --github-output "$GITHUB_OUTPUT"
+
+      - name: Upload dependency diff
+        if: ${{ always() && !cancelled() && github.event_name == pull_request }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: sbom-diff-results
+          path: sbom-diff/
+          if-no-files-found: warn
 
       - name: Restore tracked files before sbom-vex:gate
         if: ${{ always() && !cancelled() && github.event_name == 'pull_request' && steps.paths.outputs.sbom == 'true' }}
