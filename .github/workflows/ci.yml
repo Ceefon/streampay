@@ -1629,17 +1629,17 @@ jobs:
       # this workflow token is read-only; the job summary carries the
       # same text for fork PRs.
       - name: Dependency diff self-tests
-        if: ${{ always() && !cancelled() && github.event_name == pull_request && steps.paths.outputs.deps == true }}
+        if: ${{ always() && !cancelled() && github.event_name == 'pull_request' && steps.paths.outputs.deps == 'true' }}
         run: |
           python3 tests/sbom_diff_test.py
           node --test .github/scripts/sbom_diff_comment.test.js
 
       - name: Dependency and SBOM diff gate
         id: depsdiff
-        if: ${{ always() && !cancelled() && github.event_name == pull_request }}
+        if: ${{ always() && !cancelled() && github.event_name == 'pull_request' }}
         env:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ,) }}
+          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
         run: |
           python3 scripts/sbom_diff.py \
             --git-base "$PR_BASE_SHA" \
@@ -1651,7 +1651,7 @@ jobs:
             --github-output "$GITHUB_OUTPUT"
 
       - name: Upload dependency diff
-        if: ${{ always() && !cancelled() && github.event_name == pull_request }}
+        if: ${{ always() && !cancelled() && github.event_name == 'pull_request' }}
         uses: actions/upload-artifact@v7
         with:
           name: sbom-diff-results
