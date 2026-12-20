@@ -31,6 +31,8 @@ const NETWORK =
     ? Networks.PUBLIC
     : Networks.TESTNET;
 const CONTRACT_ID = process.env.NEXT_PUBLIC_STREAMING_CONTRACT_ID || "";
+const ADMIN_CONTRACT_ID =
+  process.env.NEXT_PUBLIC_STREAM_ADMIN_CONTRACT_ID || "";
 const MAX_PAGE_SIZE = 50;
 
 const DUMMY_SOURCE = new Account(
@@ -45,6 +47,17 @@ function contract(): Contract {
     );
   }
   return new Contract(CONTRACT_ID);
+}
+
+/** The stream-admin contract: templates (and batch creation / hook
+ * registration) live there, not on the core streaming contract. */
+function adminContract(): Contract {
+  if (!ADMIN_CONTRACT_ID) {
+    throw new Error(
+      "NEXT_PUBLIC_STREAM_ADMIN_CONTRACT_ID is not set — deploy the admin contract and put its id in frontend/.env.local"
+    );
+  }
+  return new Contract(ADMIN_CONTRACT_ID);
 }
 
 function scAddr(value: string) {
@@ -145,7 +158,7 @@ export async function readApprovedTemplate(
   templateId: number, version: number
 ): Promise<ApprovedTemplateView | null> {
   try {
-    const retval = await simulateReadStrict("get_template", [u32(templateId), u32(version)]);
+    const retval = await simulateReadStrict("get_template", [u32(templateId), u32(version)], adminContract());
     if (!retval) return null;
     const raw = scValToNative(retval) as Record<string, unknown> | null;
     if (!raw) return null;
@@ -346,14 +359,15 @@ export async function readTemplatePolicyInputs(
 /** Like `simulateRead`, but a simulation error throws instead of null. */
 async function simulateReadStrict(
   method: string,
-  args: xdr.ScVal[]
+  args: xdr.ScVal[],
+  target: Contract = contract()
 ): Promise<xdr.ScVal | null> {
   const server = new rpc.Server(RPC_URL);
   const transaction = new TransactionBuilder(DUMMY_SOURCE, {
     fee: "100",
     networkPassphrase: NETWORK,
   })
-    .addOperation(contract().call(method, ...args))
+    .addOperation(target.call(method, ...args))
     .setTimeout(30)
     .build();
   const simulated = await server.simulateTransaction(transaction);
@@ -363,11 +377,114 @@ async function simulateReadStrict(
   return simulated.result?.retval ?? null;
 }
 
+
+
+/** Read one bounded page of newest-first template history. */
+export interface TemplateVersionHistoryEntry {
+  id: number;
+  version: number;
+  token: string;
+  durationSeconds: string;
+  cancelable: boolean;
+  useOracle: boolean;
+  minDeposit: string;
+  maxDeposit: string;
+  createdAt: string;
+}
+
+export async function readTemplateVersionHistory(
+  templateId: number,
+  limit = 25,
+  beforeVersion?: number
+): Promise<{ latestVersion: number; entries: TemplateVersionHistoryEntry[]; gaps: number[] }> {
+  if (!Number.isInteger(templateId) || templateId < 0) {
+    throw new RangeError("Invalid template id");
+  }
+  if (beforeVersion !== undefined && (!Number.isSafeInteger(beforeVersion) || beforeVersion < 1)) {
+    throw new RangeError("Invalid history cursor");
+  }
+
+  const bounded = Number.isFinite(limit)
+    ? Math.max(1, Math.min(50, Math.floor(limit)))
+    : 25;
+  const latestRet = await simulateReadStrict("get_latest_template_version", [u32(templateId)]);
+  if (!latestRet) return { latestVersion: 0, entries: [], gaps: [] };
+
+  const latestRaw = scValToNative(latestRet);
+  const latestVersion = Number(latestRaw);
+  if (!Number.isSafeInteger(latestVersion) || latestVersion < 0) {
+    throw new Error("Contract returned an invalid latest template version.");
+  }
+
+  const upper = beforeVersion === undefined
+    ? latestVersion
+    : Math.min(latestVersion, beforeVersion);
+  const first = Math.max(1, upper - bounded + 1);
+  const entries: TemplateVersionHistoryEntry[] = [];
+  const gaps: number[] = [];
+
+  for (let version = upper; version >= first; version--) {
+    try {
+      const retval = await simulateReadStrict("get_template", [u32(templateId), u32(version)]);
+      if (!retval) {
+        gaps.push(version);
+        continue;
+      }
+
+      const raw = scValToNative(retval) as Record<string, unknown> | null;
+      if (!raw || typeof raw !== "object") {
+        gaps.push(version);
+        continue;
+      }
+
+      const id = Number(raw.id);
+      const returnedVersion = Number(raw.version);
+      const duration = raw.duration;
+      const createdAt = raw.created_at;
+      const minDeposit = raw.min_deposit;
+      const maxDeposit = raw.max_deposit;
+      const integerLike = (value: unknown) =>
+        typeof value === "bigint" ||
+        (typeof value === "number" && Number.isSafeInteger(value)) ||
+        (typeof value === "string" && /^\d+$/.test(value));
+
+      if (
+        !Number.isSafeInteger(id) || id < 0 ||
+        returnedVersion !== version ||
+        typeof raw.token !== "string" || !raw.token ||
+        !integerLike(duration) || !integerLike(createdAt) ||
+        !integerLike(minDeposit) || !integerLike(maxDeposit) ||
+        typeof raw.cancelable !== "boolean" ||
+        typeof raw.use_oracle !== "boolean"
+      ) {
+        gaps.push(version);
+        continue;
+      }
+
+      entries.push({
+        id,
+        version: returnedVersion,
+        token: raw.token,
+        durationSeconds: String(duration),
+        cancelable: raw.cancelable,
+        useOracle: raw.use_oracle,
+        minDeposit: String(minDeposit),
+        maxDeposit: String(maxDeposit),
+        createdAt: String(createdAt),
+      });
+    } catch {
+      gaps.push(version);
+    }
+  }
+
+  return { latestVersion, entries, gaps };
+}
+
 // --- Template marketplace gallery (#792) -----------------------------------
 //
 // Read-only enumeration of the governor-approved registry: page through the
 // admin contract's `list_templates` (lifecycle status lives there), read
-// each entry's body via `get_template` on the streaming contract, and read
+// each entry's body via `get_template` on the admin contract, and read
 // token symbol/decimals strictly (null when unavailable — never invented).
 // Any registry failure degrades to a labelled "unavailable" snapshot; the
 // gallery never fabricates templates.
@@ -465,4 +582,5 @@ export async function readTemplateGallery(): Promise<GallerySnapshot> {
       fetchedAt: new Date().toISOString(),
     };
   }
+
 }

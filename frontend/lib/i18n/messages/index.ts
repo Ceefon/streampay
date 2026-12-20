@@ -133,6 +133,13 @@ export interface MessageParams {
   "governance.timelockExpiresIn": { time: string };
   "governance.remaining": { time: string };
   "payslip.done": { filename: string };
+  "templateHistory.pageTitle": { id: number };
+  "templateHistory.summary": { latest: string; count: number };
+  "templateHistory.gaps": { versions: string };
+  "templateHistory.version": { version: number };
+  "templateHistory.createdAt": { time: string };
+  "templateHistory.missingIntermediate": { version: number };
+  "templateJson.metadataNote": { id: number; version: number };
 }
 
 export type ParamsOf<K extends MessageKey> = K extends keyof MessageParams
@@ -253,6 +260,13 @@ export const MESSAGE_SAMPLES: { [K in keyof MessageParams]: MessageParams[K] } =
   "governance.timelockExpiresIn": { time: "1h 2m" },
   "governance.remaining": { time: "1h 2m" },
   "payslip.done": { filename: "payslip_emp-1_2026-11-01_2026-12-01_ab12cd34.html" },
+  "templateHistory.pageTitle": { id: 7 },
+  "templateHistory.summary": { latest: "3", count: 2 },
+  "templateHistory.gaps": { versions: "2" },
+  "templateHistory.version": { version: 2 },
+  "templateHistory.createdAt": { time: "2026-01-01T00:00:00Z" },
+  "templateHistory.missingIntermediate": { version: 1 },
+  "templateJson.metadataNote": { id: 7, version: 3 },
 };
 
 /** Every key, in catalog order. Used by the snapshot suite and the CI check. */

@@ -949,9 +949,11 @@ describe("route a11y coverage inventory (#842)", () => {
     "/settings/notifications",
     "/settings/telemetry",
     "/settings/webhooks",
+    "/settings/calendar",
     "/simulator",
     "/stream/[id]",
     "/templates",
+    "/templates/[id]/history",
     "/tx-builder",
   ]);
 
