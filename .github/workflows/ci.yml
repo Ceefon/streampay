@@ -1627,7 +1627,9 @@ jobs:
       # label from security/sbom-diff-rules.json. The sticky comment is
       # posted by sbom-diff-comment.yml from the artifact below, since
       # this workflow token is read-only; the job summary carries the
-      # same text for fork PRs.
+      # same text for fork PRs. The head is the PR head SHA, not HEAD:
+      # HEAD is the merge commit, whose lockfiles already carry bumps
+      # that landed on main after the branch point.
       - name: Dependency diff self-tests
         if: ${{ always() && !cancelled() && github.event_name == 'pull_request' && steps.paths.outputs.deps == 'true' }}
         run: |
@@ -1639,11 +1641,12 @@ jobs:
         if: ${{ always() && !cancelled() && github.event_name == 'pull_request' }}
         env:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
         run: |
           python3 scripts/sbom_diff.py \
             --git-base "$PR_BASE_SHA" \
-            --git-head HEAD \
+            --git-head "$PR_HEAD_SHA" \
             --labels "$PR_LABELS" \
             --markdown-out sbom-diff/sbom_diff.md \
             --json-out sbom-diff/sbom_diff.json \
